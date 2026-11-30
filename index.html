@@ -1,0 +1,2339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FoodMicrobes DB - Microbiome Explorer</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/sql-wasm.js"></script>
+    <!-- Interactive Network Graphs (instant, zero-wait) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+    <!-- Statistics Charts -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'scientific-blue': '#1e3a8a',
+                        'scientific-light': '#3b82f6',
+                        'neutral-warm': '#f8fafc'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+        .fade-in { animation: fadeIn 0.25s ease-in-out; }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(4px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #1e3a8a;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        #cy-container {
+            width: 100%;
+            height: 62vh;
+            min-height: 420px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.75rem;
+        }
+        .autocomplete-list {
+            position: absolute;
+            z-index: 40;
+            left: 0;
+            right: 0;
+            top: 100%;
+            margin-top: 2px;
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 0.5rem;
+            box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.15);
+            max-height: 220px;
+            overflow-y: auto;
+        }
+        .autocomplete-item {
+            padding: 0.45rem 0.75rem;
+            font-size: 0.85rem;
+            cursor: pointer;
+            color: #334155;
+        }
+        .autocomplete-item:hover, .autocomplete-item.active {
+            background-color: #eff6ff;
+            color: #1e3a8a;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body class="bg-neutral-warm text-slate-800 min-h-screen flex flex-col">
+
+    <!-- ==================== CONTENEDOR PRINCIPAL ==================== -->
+    <div id="contenedor-app" class="flex flex-col min-h-screen">
+        <header class="bg-scientific-blue text-white shadow-md py-4 px-6 flex flex-wrap justify-between items-center gap-3 z-20 relative">
+            <div class="flex items-center gap-3">
+                <i class="fas fa-dna text-2xl text-scientific-light"></i>
+                <h1 class="text-2xl font-bold tracking-tight">FoodMicrobes <span class="font-light text-blue-200">DB</span></h1>
+            </div>
+            <div class="flex items-center gap-3">
+                <button onclick="openScoreInfoModal()" class="text-xs font-semibold px-3 py-1.5 bg-blue-800/80 hover:bg-blue-700 rounded-full border border-blue-600 transition flex items-center gap-1.5" title="How is the Consensus Score calculated?">
+                    <i class="fas fa-circle-question text-blue-200"></i> Score Guide
+                </button>
+                <div class="text-sm font-medium px-3 py-1 bg-blue-800 rounded-full border border-blue-700 shadow-inner flex items-center gap-2" id="db-status">
+                    <i class="fas fa-database text-amber-400" id="db-status-icon"></i>
+                    <span id="db-status-text">Fetching database...</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- SECCIÓN DE CARGA INICIAL (AUTOMÁTICA + FALLBACK MANUAL) -->
+        <div id="db-upload-section" class="flex-grow flex flex-col items-center justify-center p-6 fade-in absolute inset-0 bg-neutral-warm z-10 pt-20">
+            <div class="bg-white p-8 rounded-2xl shadow-xl max-w-lg w-full text-center border border-slate-100">
+                <div class="w-20 h-20 bg-blue-50 text-scientific-blue rounded-full flex items-center justify-center mx-auto mb-6 text-4xl">
+                    <i class="fas fa-cloud-download-alt"></i>
+                </div>
+                <h2 class="text-2xl font-bold mb-2">Connecting to FoodMicrobes Database</h2>
+                <p id="db-load-message" class="text-slate-500 mb-6">Downloading database from repository and initializing WebAssembly engine...</p>
+
+                <div id="loading-spinner" class="flex flex-col items-center">
+                    <div class="loader mb-3"></div>
+                    <p class="text-xs text-slate-400 font-medium">Please wait a few seconds...</p>
+                </div>
+
+                <!-- Fallback manual en caso de error de red o ruta incorrecta -->
+                <div id="manual-fallback" class="hidden mt-6 pt-6 border-t border-slate-100">
+                    <p class="text-sm text-red-600 mb-4 font-semibold">Could not load the database automatically from the repository.</p>
+                    <label class="cursor-pointer bg-scientific-blue hover:bg-scientific-light text-white font-semibold py-2.5 px-5 rounded-lg transition shadow-md inline-flex items-center gap-2 text-sm">
+                        <i class="fas fa-folder-open"></i> Select local .db file
+                        <input type="file" id="db-file-input" class="hidden" accept=".db,.sqlite,.sqlite3">
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div id="main-app-section" class="hidden flex-grow flex flex-col fade-in">
+            <!-- NAVEGACIÓN POR PESTAÑAS -->
+            <nav class="bg-white border-b border-slate-200 shadow-sm px-6 flex gap-2 md:gap-6 overflow-x-auto">
+                <button onclick="showSection('food')" id="tab-food" class="py-4 px-3 font-semibold text-scientific-blue border-b-2 border-scientific-blue transition whitespace-nowrap">
+                    <i class="fas fa-apple-whole mr-2"></i> Search by Food
+                </button>
+                <button onclick="showSection('bacteria')" id="tab-bacteria" class="py-4 px-3 font-semibold text-slate-400 border-b-2 border-transparent hover:text-slate-600 transition whitespace-nowrap">
+                    <i class="fas fa-bacterium mr-2"></i> Search by Bacteria
+                </button>
+                <button onclick="showSection('health_group')" id="tab-health_group" class="py-4 px-3 font-semibold text-slate-400 border-b-2 border-transparent hover:text-slate-600 transition whitespace-nowrap">
+                    <i class="fas fa-heartbeat mr-2"></i> Search by Health Group/ Population
+                </button>
+                <button onclick="showSection('combined')" id="tab-combined" class="py-4 px-3 font-semibold text-slate-400 border-b-2 border-transparent hover:text-slate-600 transition whitespace-nowrap">
+                    <i class="fas fa-layer-group mr-2"></i> Combined Search (Exact)
+                </button>
+                <button onclick="showSection('paper')" id="tab-paper" class="py-4 px-3 font-semibold text-slate-400 border-b-2 border-transparent hover:text-slate-600 transition whitespace-nowrap">
+                    <i class="fas fa-file-alt mr-2"></i> Search by Paper
+                </button>
+                <button onclick="showSection('statistics')" id="tab-statistics" class="py-4 px-3 font-semibold text-slate-400 border-b-2 border-transparent hover:text-slate-600 transition whitespace-nowrap">
+                    <i class="fas fa-chart-bar mr-2"></i> Statistics
+                </button>
+            </nav>
+
+            <!-- DATALISTS DE AUTOCOMPLETADO -->
+            <datalist id="datalist-foods"></datalist>
+            <datalist id="datalist-bacteria"></datalist>
+            <datalist id="datalist-health"></datalist>
+            <datalist id="datalist-papers"></datalist>
+
+            <main class="flex-grow p-4 md:p-8 max-w-[96%] w-full mx-auto">
+
+                <!-- CONTENEDOR DINÁMICO PARA LAS 5 SECCIONES DE BÚSQUEDA -->
+                <div id="search-sections-root"></div>
+
+                <!-- SECTION STATISTICS -->
+                <section id="section-statistics" class="hidden space-y-6 fade-in">
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-2 gap-2">
+                            <h2 class="text-xl font-bold flex items-center gap-2 text-scientific-blue">
+                                <i class="fas fa-chart-pie"></i> Database Overview
+                            </h2>
+                        </div>
+                        <p class="text-xs text-slate-400 mb-6 italic">Click on any card to inspect its elements, or use the <i class="fas fa-download"></i> icon on each card to directly export the full table to TSV.</p>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4 text-center select-none">
+                            <!-- Card Foods -->
+                            <div onclick="showStatDetails('foods')"
+                                 class="relative bg-blue-50 p-6 rounded-xl border border-blue-100 shadow-sm cursor-pointer hover:scale-[1.03] transition-transform duration-200 group">
+                                <button onclick="event.stopPropagation(); directExportStatCategory('foods')"
+                                        class="absolute top-3 right-3 w-8 h-8 rounded-lg bg-white/80 hover:bg-emerald-600 text-slate-500 hover:text-white flex items-center justify-center transition shadow-sm"
+                                        title="Download all Foods (TSV)">
+                                    <i class="fas fa-download text-xs"></i>
+                                </button>
+                                <i class="fas fa-apple-whole text-4xl text-scientific-light mb-3"></i>
+                                <h3 class="text-4xl font-bold text-scientific-blue" id="stat-foods">0</h3>
+                                <p class="text-slate-600 font-medium mt-2">Total Foods <i class="fas fa-chevron-down text-xs ml-1 text-blue-300"></i></p>
+                            </div>
+
+                            <!-- Card Bacteria -->
+                            <div onclick="showStatDetails('bacteria')"
+                                 class="relative bg-emerald-50 p-6 rounded-xl border border-emerald-100 shadow-sm cursor-pointer hover:scale-[1.03] transition-transform duration-200 group">
+                                <button onclick="event.stopPropagation(); directExportStatCategory('bacteria')"
+                                        class="absolute top-3 right-3 w-8 h-8 rounded-lg bg-white/80 hover:bg-emerald-600 text-slate-500 hover:text-white flex items-center justify-center transition shadow-sm"
+                                        title="Download all Bacteria (TSV)">
+                                    <i class="fas fa-download text-xs"></i>
+                                </button>
+                                <i class="fas fa-bacterium text-4xl text-emerald-500 mb-3"></i>
+                                <h3 class="text-4xl font-bold text-emerald-700" id="stat-bacteria">0</h3>
+                                <p class="text-slate-600 font-medium mt-2">Total Bacteria <i class="fas fa-chevron-down text-xs ml-1 text-emerald-300"></i></p>
+                            </div>
+
+                            <!-- Card Health Groups -->
+                            <div onclick="showStatDetails('health_groups')"
+                                 class="relative bg-rose-50 p-6 rounded-xl border border-rose-100 shadow-sm cursor-pointer hover:scale-[1.03] transition-transform duration-200 group">
+                                <button onclick="event.stopPropagation(); directExportStatCategory('health_groups')"
+                                        class="absolute top-3 right-3 w-8 h-8 rounded-lg bg-white/80 hover:bg-emerald-600 text-slate-500 hover:text-white flex items-center justify-center transition shadow-sm"
+                                        title="Download all Health Groups (TSV)">
+                                    <i class="fas fa-download text-xs"></i>
+                                </button>
+                                <i class="fas fa-heartbeat text-4xl text-rose-500 mb-3"></i>
+                                <h3 class="text-4xl font-bold text-rose-700" id="stat-health">0</h3>
+                                <p class="text-slate-600 font-medium mt-2">Health Groups/ Populations <i class="fas fa-chevron-down text-xs ml-1 text-rose-300"></i></p>
+                            </div>
+
+                            <!-- Card Papers -->
+                            <div onclick="showStatDetails('papers')"
+                                 class="relative bg-amber-50 p-6 rounded-xl border border-amber-100 shadow-sm cursor-pointer hover:scale-[1.03] transition-transform duration-200 group">
+                                <button onclick="event.stopPropagation(); directExportStatCategory('papers')"
+                                        class="absolute top-3 right-3 w-8 h-8 rounded-lg bg-white/80 hover:bg-emerald-600 text-slate-500 hover:text-white flex items-center justify-center transition shadow-sm"
+                                        title="Download all Papers metadata (TSV)">
+                                    <i class="fas fa-download text-xs"></i>
+                                </button>
+                                <i class="fas fa-file-alt text-4xl text-amber-500 mb-3"></i>
+                                <h3 class="text-4xl font-bold text-amber-700" id="stat-papers">0</h3>
+                                <p class="text-slate-600 font-medium mt-2">Papers Indexed <i class="fas fa-chevron-down text-xs ml-1 text-amber-300"></i></p>
+                            </div>
+
+                            <!-- Card Relationships -->
+                            <div onclick="showStatDetails('relationships')"
+                                 class="relative bg-purple-50 p-6 rounded-xl border border-purple-100 shadow-sm cursor-pointer hover:scale-[1.03] transition-transform duration-200 group">
+                                <button onclick="event.stopPropagation(); directExportStatCategory('relationships')"
+                                        class="absolute top-3 right-3 w-8 h-8 rounded-lg bg-white/80 hover:bg-emerald-600 text-slate-500 hover:text-white flex items-center justify-center transition shadow-sm"
+                                        title="Download all Relationships (TSV)">
+                                    <i class="fas fa-download text-xs"></i>
+                                </button>
+                                <i class="fas fa-project-diagram text-4xl text-purple-500 mb-3"></i>
+                                <h3 class="text-4xl font-bold text-purple-700" id="stat-relationships">0</h3>
+                                <p class="text-slate-600 font-medium mt-2">Relationships <i class="fas fa-chevron-down text-xs ml-1 text-purple-300"></i></p>
+                            </div>
+                        </div>
+
+                        <!-- MENÚ DE DETALLE DE ESTADÍSTICAS (CON PAGINACIÓN) -->
+                        <div id="stat-detail-menu" class="hidden mt-6 bg-white rounded-xl border border-slate-200 shadow-sm p-6 fade-in flex flex-col max-h-[540px]">
+                            <div class="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 mb-4 gap-2">
+                                <div class="flex items-center gap-2 font-bold text-slate-800 text-lg">
+                                    <i id="stat-detail-icon" class="fas"></i>
+                                    <span id="stat-detail-title">Detail List</span>
+                                    <span id="stat-detail-count-badge" class="text-xs bg-slate-100 text-slate-600 px-2.5 py-0.5 rounded-full font-bold ml-1">0</span>
+                                </div>
+                                <div class="flex items-center gap-3">
+                                    <button onclick="exportCurrentStatDetailTSV()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2 px-3.5 rounded-lg transition shadow-sm flex items-center gap-1.5" title="Download matching items in this list as TSV">
+                                        <i class="fas fa-file-download"></i> Download List (TSV)
+                                    </button>
+                                    <button onclick="document.getElementById('stat-detail-menu').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-sm px-2 py-1">
+                                        <i class="fas fa-times mr-1"></i> Close Menu
+                                    </button>
+                                </div>
+                            </div>
+                            <input type="text" id="stat-detail-search-input" oninput="onStatDetailSearch()" placeholder="Search in this list..."
+                                   class="w-full text-sm px-3 py-2 mb-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-scientific-light">
+
+                            <div id="stat-detail-list-container" class="overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 text-sm text-slate-700 p-1"></div>
+
+                            <div id="stat-detail-load-more-wrap" class="hidden pt-3 mt-2 border-t border-slate-100 text-center">
+                                <button onclick="loadMoreStatDetails()" class="text-xs font-bold text-scientific-blue hover:text-scientific-light bg-blue-50 hover:bg-blue-100 px-4 py-1.5 rounded-lg transition">
+                                    Load more items...
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- GRÁFICOS RESUMEN (Chart.js) -->
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+                            <h3 class="text-sm font-bold text-slate-700 mb-3 flex items-center gap-2">
+                                <i class="fas fa-utensils text-scientific-light"></i> Foods by Category
+                            </h3>
+                            <div class="h-64 flex items-center justify-center">
+                                <canvas id="chart-categories"></canvas>
+                            </div>
+                        </div>
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+                            <h3 class="text-sm font-bold text-slate-700 mb-3 flex items-center gap-2">
+                                <i class="fas fa-flask text-emerald-500"></i> Interactions by Study Type
+                            </h3>
+                            <div class="h-64 flex items-center justify-center">
+                                <canvas id="chart-study-types"></canvas>
+                            </div>
+                        </div>
+                        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+                            <h3 class="text-sm font-bold text-slate-700 mb-3 flex items-center gap-2">
+                                <i class="fas fa-calendar-alt text-amber-500"></i> Indexed Papers by Year
+                            </h3>
+                            <div class="h-64 flex items-center justify-center">
+                                <canvas id="chart-papers-year"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+            </main>
+        </div>
+
+        <!-- MODAL DE METADATOS DE PAPER -->
+        <div id="paper-modal" data-modal-backdrop class="hidden fixed inset-0 bg-slate-900 bg-opacity-60 z-50 flex items-center justify-center p-4 fade-in">
+            <div class="bg-white rounded-xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+                <div class="bg-scientific-blue text-white px-6 py-4 flex justify-between items-center">
+                    <h3 class="text-lg font-bold flex items-center gap-2"><i class="fas fa-file-alt"></i> Paper Metadata</h3>
+                    <button onclick="closeModal('paper-modal')" class="text-blue-200 hover:text-white transition">
+                        <i class="fas fa-times text-xl"></i>
+                    </button>
+                </div>
+                <div class="p-6 overflow-y-auto bg-slate-50" id="paper-modal-content"></div>
+            </div>
+        </div>
+
+        <!-- MODAL DE INFORMACIÓN DE BACTERIA -->
+        <div id="bacteria-modal" data-modal-backdrop class="hidden fixed inset-0 bg-slate-900 bg-opacity-60 z-50 flex items-center justify-center p-4 fade-in">
+            <div class="bg-white rounded-xl shadow-2xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden">
+                <div class="bg-scientific-blue text-white px-6 py-4 flex justify-between items-center">
+                    <h3 class="text-lg font-bold flex items-center gap-2"><i class="fas fa-bacterium"></i> Bacteria Information</h3>
+                    <button onclick="closeModal('bacteria-modal')" class="text-blue-200 hover:text-white transition">
+                        <i class="fas fa-times text-xl"></i>
+                    </button>
+                </div>
+                <div class="p-6 overflow-y-auto bg-slate-50" id="bacteria-modal-content"></div>
+            </div>
+        </div>
+
+        <!-- MODAL EXPLICATIVO DEL SCORE -->
+        <div id="score-info-modal" data-modal-backdrop class="hidden fixed inset-0 bg-slate-900 bg-opacity-60 z-50 flex items-center justify-center p-4 fade-in">
+            <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+                <div class="bg-scientific-blue text-white px-6 py-4 flex justify-between items-center">
+                    <h3 class="text-lg font-bold flex items-center gap-2"><i class="fas fa-circle-question"></i> Consensus & Evidence Score Guide</h3>
+                    <button onclick="closeModal('score-info-modal')" class="text-blue-200 hover:text-white transition">
+                        <i class="fas fa-times text-xl"></i>
+                    </button>
+                </div>
+                <div class="p-6 overflow-y-auto bg-slate-50 space-y-4 text-sm text-slate-700 leading-relaxed">
+                    <p>Each <strong>Food &ndash; Bacteria</strong> pair receives a global evidence-weighted consensus score computed across all directional observations (<code>increase</code> vs. <code>decrease</code>) in the database:</p>
+                    <div class="bg-white p-4 rounded-lg border border-slate-200 font-mono text-xs text-slate-800 space-y-1.5">
+                        <div><strong>N</strong> = n<sub>increase</sub> + n<sub>decrease</sub></div>
+                        <div><strong>Concordance</strong> = (2 &middot; max(n<sub>inc</sub>, n<sub>dec</sub>) &minus; N) / N &nbsp;&isin; [0, 1]</div>
+                        <div><strong>Evidence</strong> = min(1, ln(N + 1) / ln(11)) &nbsp;&isin; [0, 1] &nbsp;(saturates at N &ge; 10)</div>
+                        <div class="pt-1 border-t border-slate-100 text-scientific-blue font-bold">|Score| = 100 &times; Concordance &times; Evidence &nbsp;&isin; [0, 100]</div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="bg-white p-3.5 rounded-lg border border-slate-200">
+                            <span class="inline-block text-xs font-bold text-scientific-blue bg-blue-50 border border-blue-200 px-2 py-0.5 rounded mb-1.5">Positive Score (0 to +100)</span>
+                            <p class="text-xs text-slate-600">The interaction matches the <strong>majority / consensus direction</strong> reported across studies for that Food&ndash;Bacteria pair (or there is a tie with score 0).</p>
+                        </div>
+                        <div class="bg-white p-3.5 rounded-lg border border-red-200">
+                            <span class="inline-block text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded mb-1.5">Negative Score (&minus;100 to 0)</span>
+                            <p class="text-xs text-slate-600">The interaction reports the <strong>minority direction</strong>, contradicting the global majority of studies for that same pair.</p>
+                        </div>
+                    </div>
+                    <p class="text-xs text-slate-500">Next to each score, the small indicator <span class="font-mono font-semibold text-slate-700">(&uarr;n<sub>inc</sub> / &darr;n<sub>dec</sub>)</span> shows the total number of increase and decrease records supporting that pair across the entire database.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL DE GRÁFICO DE RED (INTERACTIVO CYTOSCAPE + EXPORTACIÓN PYTHON OPCIONAL) -->
+        <div id="graph-modal" data-modal-backdrop class="hidden fixed inset-0 bg-slate-900 bg-opacity-60 z-50 flex items-center justify-center p-4 fade-in">
+            <div class="bg-white rounded-xl shadow-2xl max-w-6xl w-full max-h-[95vh] flex flex-col overflow-hidden">
+                <div class="bg-scientific-blue text-white px-6 py-4 flex flex-wrap justify-between items-center gap-3">
+                    <h3 class="text-lg font-bold flex items-center gap-2">
+                        <i class="fas fa-project-diagram"></i> Food-Microbe Interaction Network
+                    </h3>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button onclick="downloadCytoscapePNG()" id="btn-cy-png" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-1.5 px-3 rounded-lg transition shadow flex items-center gap-1.5">
+                            <i class="fas fa-download"></i> PNG (High-Res)
+                        </button>
+                        <button onclick="renderPythonMatplotlibGraph()" id="btn-py-render" class="bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold py-1.5 px-3 rounded-lg transition shadow flex items-center gap-1.5" title="Generate static 300 DPI Matplotlib figure using Pyodide">
+                            <i class="fab fa-python"></i> Python 300 DPI
+                        </button>
+                        <button onclick="switchToInteractiveGraph()" id="btn-back-interactive" class="hidden bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold py-1.5 px-3 rounded-lg transition shadow flex items-center gap-1.5">
+                            <i class="fas fa-hand-pointer"></i> Back to Interactive
+                        </button>
+                        <a id="download-py-graph-btn" href="#" download="red_interacciones.png" class="hidden bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-1.5 px-3 rounded-lg transition shadow flex items-center gap-1.5">
+                            <i class="fas fa-download"></i> Download Python PNG
+                        </a>
+                        <button onclick="closeModal('graph-modal')" class="text-blue-200 hover:text-white transition ml-1">
+                            <i class="fas fa-times text-xl"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Barra de controles del grafo interactivo -->
+                <div id="cy-controls-bar" class="bg-slate-100 border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div class="flex flex-wrap items-center gap-3">
+                        <label class="font-semibold text-slate-600 flex items-center gap-1.5">
+                            Layout:
+                            <select id="cy-layout-select" onchange="applyCytoscapeLayout()" class="bg-white border border-slate-300 rounded px-2 py-1 text-slate-700 font-medium">
+                                <option value="cose">Force-Directed (COSE)</option>
+                                <option value="concentric">Concentric</option>
+                                <option value="circle">Circle</option>
+                                <option value="grid">Grid</option>
+                            </select>
+                        </label>
+                        <label class="font-semibold text-slate-600 flex items-center gap-1.5">
+                            Max edges:
+                            <select id="cy-max-edges" onchange="rebuildCytoscapeFromCurrent()" class="bg-white border border-slate-300 rounded px-2 py-1 text-slate-700 font-medium">
+                                <option value="75">Top 75</option>
+                                <option value="150" selected>Top 150</option>
+                                <option value="300">Top 300</option>
+                                <option value="0">All edges</option>
+                            </select>
+                        </label>
+                        <button onclick="if(cyInstance) cyInstance.fit(undefined, 30)" class="bg-white hover:bg-slate-200 border border-slate-300 text-slate-700 font-semibold px-2.5 py-1 rounded transition">
+                            <i class="fas fa-compress-arrows-alt mr-1"></i> Fit View
+                        </button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3 text-slate-600">
+                        <span class="inline-flex items-center gap-1"><span class="w-3 h-3 inline-block rounded-sm bg-[#82c91e]"></span> Food</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-3 h-3 inline-block rounded-full bg-[#fd7e14]"></span> Microbe</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-0.5 inline-block bg-[#2b8a3e]"></span> Increase</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-0.5 inline-block border-t-2 border-dashed border-[#c92a2a]"></span> Decrease</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-0.5 inline-block border-t-2 border-dotted border-[#868e96]"></span> Tie</span>
+                        <span id="cy-stats-badge" class="bg-white border border-slate-300 px-2 py-0.5 rounded font-bold text-slate-700"></span>
+                    </div>
+                </div>
+
+                <div class="p-4 overflow-y-auto bg-slate-50 flex flex-col items-center justify-center flex-grow relative" id="graph-modal-content">
+                    <!-- Vista Interactiva Cytoscape -->
+                    <div id="cy-wrapper" class="w-full relative">
+                        <div id="cy-container"></div>
+                        <div id="cy-info-box" class="hidden absolute bottom-3 left-3 bg-white/95 backdrop-blur border border-slate-300 shadow-lg rounded-lg p-3 text-xs max-w-xs z-10"></div>
+                    </div>
+
+                    <!-- Vista Python Matplotlib (opcional) -->
+                    <div id="graph-loading" class="hidden flex flex-col items-center text-center py-12">
+                        <div class="loader mb-4"></div>
+                        <p id="graph-loading-text" class="text-slate-700 font-semibold">Loading Python runtime...</p>
+                        <p class="text-xs text-slate-400 mt-1">First-time Matplotlib export downloads Pyodide packages (~35 MB).</p>
+                    </div>
+                    <img id="graph-output-img" class="hidden max-w-full max-h-[72vh] object-contain rounded-lg shadow border border-slate-200 bg-white p-2" alt="Generated Network Graph">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== LÓGICA DE LA APLICACIÓN ==================== -->
+    <script>
+        const REPO_DB_FILENAME = './mydb.db';
+
+        let db = null;
+        let pyodide = null;
+        let pyodideReady = false;
+        let cyInstance = null;
+        let currentGraphContext = { type: '', data: [] };
+        let statsCharts = {};
+
+        // Mapa global de datos de score por par (food + '||' + bacteria) => { absScore, nInc, nDec }
+        let pairScoreMap = new Map();
+
+        // Vocabulario para autocompletado
+        const vocabCache = { foods: [], bacteria: [], health: [], papers: [], studyTypes: [], sequencings: [] };
+
+        // ==================== UTILIDADES SEGURAS (XSS / ESCAPING) ====================
+        function escapeHtml(value) {
+            if (value === null || value === undefined) return '';
+            return String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function escapeAttr(value) {
+            return escapeHtml(value);
+        }
+
+        // ==================== CONFIGURACIÓN UNIFICADA DE SECCIONES ====================
+        const CATEGORIES_LIST = [
+            { value: 'ALL', label: 'All Categories' },
+            { value: 'Foods', label: 'Foods' },
+            { value: 'Nutrients and metabolites', label: 'Nutrients and metabolites' },
+            { value: 'Diets', label: 'Diets' },
+            { value: 'Plants and subproducts', label: 'Plants and subproducts' },
+            { value: 'Probiotics and fermented products', label: 'Probiotics & Fermented' }
+        ];
+
+        const SECTIONS_CONFIG = {
+            food: {
+                title: 'Which bacteria are influenced by a food?',
+                icon: 'fa-search',
+                placeholder: 'E.g. apple, fiber, yogurt... (or leave empty to show all)',
+                datalist: 'datalist-foods',
+                hasCategory: true,
+                primaryTitle: 'Filter by Food',
+                primaryField: 'food',
+                secondaryTitle: 'Influenced Bacteria',
+                secondaryField: 'bacteria',
+                secondaryItalic: true,
+                columns: [
+                    { key: 'food', label: 'Food' },
+                    { key: 'category', label: 'Category' },
+                    { key: 'bacteria', label: 'Bacteria' },
+                    { key: 'effect', label: 'Effect (Score)' },
+                    { key: 'context', label: 'Context / Magnitude' },
+                    { key: 'study_type', label: 'Study Type' },
+                    { key: 'sequencing', label: 'Experimental Methods' },
+                    { key: 'health_group', label: 'Health Group/ Population' },
+                    { key: 'archivo_origen', label: 'Paper', center: true }
+                ]
+            },
+            bacteria: {
+                title: 'Which foods modify a specific bacteria?',
+                icon: 'fa-microscope',
+                placeholder: 'E.g. lactobacillus, akkermansia... (or leave empty to show all)',
+                datalist: 'datalist-bacteria',
+                hasCategory: true,
+                primaryTitle: 'Filter by Bacteria',
+                primaryField: 'bacteria',
+                primaryItalic: true,
+                secondaryTitle: 'Modifying Foods',
+                secondaryField: 'food',
+                columns: [
+                    { key: 'food', label: 'Food' },
+                    { key: 'category', label: 'Category' },
+                    { key: 'bacteria', label: 'Bacteria' },
+                    { key: 'effect', label: 'Effect (Score)' },
+                    { key: 'context', label: 'Context / Magnitude' },
+                    { key: 'study_type', label: 'Study Type' },
+                    { key: 'sequencing', label: 'Experimental Methods' },
+                    { key: 'health_group', label: 'Health Group/ Population' },
+                    { key: 'archivo_origen', label: 'Paper', center: true }
+                ]
+            },
+            health_group: {
+                title: 'Which interactions relate to a Health Group/ Population?',
+                icon: 'fa-heartbeat',
+                placeholder: 'E.g. diabetes, obesity, healthy... (or leave empty to show all)',
+                datalist: 'datalist-health',
+                hasCategory: false,
+                primaryTitle: 'Filter Health Group',
+                primaryField: 'health_group',
+                secondaryTitle: 'Assoc. Bacteria',
+                secondaryField: 'bacteria',
+                secondaryItalic: true,
+                columns: [
+                    { key: 'health_group', label: 'Health Group/ Population' },
+                    { key: 'food', label: 'Food' },
+                    { key: 'bacteria', label: 'Bacteria' },
+                    { key: 'effect', label: 'Effect (Score)' },
+                    { key: 'context', label: 'Context / Magnitude' },
+                    { key: 'study_type', label: 'Study Type' },
+                    { key: 'sequencing', label: 'Experimental Methods' },
+                    { key: 'archivo_origen', label: 'Paper', center: true }
+                ]
+            },
+            combined: {
+                title: 'Combined Multi-Entity Search (Exact Match)',
+                icon: 'fa-layer-group',
+                isCombined: true,
+                hasCategory: true,
+                primaryTitle: 'Filter by Food',
+                primaryField: 'food',
+                secondaryTitle: 'Filter Bacteria',
+                secondaryField: 'bacteria',
+                secondaryItalic: true,
+                tertiaryTitle: 'Filter Health Group',
+                tertiaryField: 'health_group',
+                columns: [
+                    { key: 'food', label: 'Food' },
+                    { key: 'category', label: 'Category' },
+                    { key: 'bacteria', label: 'Bacteria' },
+                    { key: 'effect', label: 'Effect (Score)' },
+                    { key: 'context', label: 'Context / Magnitude' },
+                    { key: 'study_type', label: 'Study Type' },
+                    { key: 'sequencing', label: 'Experimental Methods' },
+                    { key: 'health_group', label: 'Health Group/ Population' },
+                    { key: 'archivo_origen', label: 'Paper', center: true }
+                ]
+            },
+            paper: {
+                title: 'Which interactions are documented in a Paper?',
+                icon: 'fa-file-alt',
+                placeholder: 'E.g. Smith_2023, DOI, PMID, author, or title keyword... (empty = all)',
+                datalist: 'datalist-papers',
+                hasCategory: false,
+                primaryTitle: 'Filter by Paper',
+                primaryField: 'archivo_origen',
+                secondaryTitle: 'Assoc. Bacteria',
+                secondaryField: 'bacteria',
+                secondaryItalic: true,
+                columns: [
+                    { key: 'archivo_origen', label: 'Paper' },
+                    { key: 'food', label: 'Food' },
+                    { key: 'bacteria', label: 'Bacteria' },
+                    { key: 'effect', label: 'Effect (Score)' },
+                    { key: 'context', label: 'Context / Magnitude' },
+                    { key: 'study_type', label: 'Study Type' },
+                    { key: 'sequencing', label: 'Experimental Methods' },
+                    { key: 'health_group', label: 'Health Group/ Population' }
+                ]
+            }
+        };
+
+        // Estado por sección
+        const sectionState = {};
+        Object.keys(SECTIONS_CONFIG).forEach(sec => {
+            sectionState[sec] = {
+                rawResults: [],
+                filteredResults: [],
+                sortCol: null,
+                sortDir: 'asc',
+                page: 1,
+                pageSize: 100
+            };
+        });
+
+        // ==================== RENDERIZADO DE LA INTERFAZ DE SECCIONES (DRY) ====================
+        function buildSearchSectionsHTML() {
+            const root = document.getElementById('search-sections-root');
+            let allHtml = '';
+
+            Object.entries(SECTIONS_CONFIG).forEach(([sec, cfg]) => {
+                const hiddenClass = sec === 'food' ? '' : 'hidden';
+                const categorySelect = cfg.hasCategory ? `
+                    <select id="${sec}-category-filter" onchange="runSearch('${sec}')" class="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-scientific-light text-slate-600 font-medium text-sm min-w-[165px]">
+                        ${CATEGORIES_LIST.map(c => `<option value="${escapeAttr(c.value)}">${escapeHtml(c.label)}</option>`).join('')}
+                    </select>` : '';
+
+                const effectSelect = `
+                    <select id="${sec}-effect-filter" onchange="runSearch('${sec}')" class="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-scientific-light text-slate-600 font-medium text-sm min-w-[140px]">
+                        <option value="ALL">All Effects</option>
+                        <option value="increase">Increase Only</option>
+                        <option value="decrease">Decrease Only</option>
+                        <option value="no_effect">No Effect Only</option>
+                    </select>`;
+
+                const extraScientificFilters = `
+                    <div class="flex flex-wrap items-center gap-3 pt-3 mt-3 border-t border-slate-100 text-xs">
+                        <span class="font-bold text-slate-400 uppercase tracking-wider"><i class="fas fa-sliders-h mr-1"></i> Scientific Filters:</span>
+                        <select id="${sec}-study-filter" onchange="runSearch('${sec}')" class="study-type-select px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 font-medium focus:outline-none focus:ring-1 focus:ring-scientific-light">
+                            <option value="ALL">All Study Types</option>
+                        </select>
+                        <select id="${sec}-seq-filter" onchange="runSearch('${sec}')" class="sequencing-select px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 font-medium focus:outline-none focus:ring-1 focus:ring-scientific-light">
+                            <option value="ALL">All Experimental Methods</option>
+                        </select>
+                        <select id="${sec}-score-filter" onchange="applyCombinedFilters('${sec}', true)" class="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 font-medium focus:outline-none focus:ring-1 focus:ring-scientific-light">
+                            <option value="ALL">All Scores</option>
+                            <option value="CONSENSUS">Consensus Only (&ge; 0)</option>
+                            <option value="GTE50">High Confidence (&ge; 50)</option>
+                            <option value="GTE75">Very High (&ge; 75)</option>
+                            <option value="NEGATIVE">Minority / Contradictory (&lt; 0)</option>
+                        </select>
+                    </div>`;
+
+                let searchCardBody = '';
+                if (cfg.isCombined) {
+                    searchCardBody = `
+                        <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">
+                            <h2 class="text-xl font-bold flex items-center gap-2 text-scientific-blue">
+                                <i class="fas ${cfg.icon}"></i> ${escapeHtml(cfg.title)}
+                            </h2>
+                            <span class="text-xs bg-blue-50 text-scientific-blue px-3 py-1 rounded-full font-medium border border-blue-200">
+                                <i class="fas fa-info-circle mr-1"></i> Separate multiple terms with commas (,). Leave any box empty to ignore that filter.
+                            </span>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                            <div class="relative">
+                                <label class="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">
+                                    <i class="fas fa-apple-whole text-scientific-light mr-1"></i> Food(s) &mdash; Exact Match
+                                </label>
+                                <input type="text" id="combined-food-input" autocomplete="off" data-multi-ac="foods" placeholder="E.g. apple, yogurt, inulin"
+                                       class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-scientific-light text-sm">
+                            </div>
+                            <div class="relative">
+                                <label class="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">
+                                    <i class="fas fa-bacterium text-emerald-500 mr-1"></i> Bacteria / Taxa &mdash; Exact Match
+                                </label>
+                                <input type="text" id="combined-bacteria-input" autocomplete="off" data-multi-ac="bacteria" placeholder="E.g. akkermansia, lactobacillus"
+                                       class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-scientific-light text-sm">
+                            </div>
+                            <div class="relative">
+                                <label class="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">
+                                    <i class="fas fa-heartbeat text-rose-500 mr-1"></i> Health Group(s) &mdash; Exact Match
+                                </label>
+                                <input type="text" id="combined-health-input" autocomplete="off" data-multi-ac="health" placeholder="E.g. obesity, diabetes, healthy"
+                                       class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-scientific-light text-sm">
+                            </div>
+                        </div>
+                        <div class="flex flex-col md:flex-row gap-3 items-center justify-between pt-3 border-t border-slate-100">
+                            <div class="flex flex-wrap gap-3 w-full md:w-auto">
+                                ${categorySelect}
+                                ${effectSelect}
+                            </div>
+                            <div class="flex flex-wrap gap-2 w-full md:w-auto justify-end">
+                                <button onclick="clearCombinedSearch()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold py-2.5 px-4 rounded-lg transition text-sm whitespace-nowrap" title="Clear all inputs">
+                                    <i class="fas fa-eraser mr-1"></i> Clear
+                                </button>
+                                <button onclick="runSearch('combined')" class="bg-scientific-blue hover:bg-scientific-light text-white font-bold py-2.5 px-6 rounded-lg transition shadow-md whitespace-nowrap text-sm">
+                                    <i class="fas fa-search mr-1"></i> Search
+                                </button>
+                                <button onclick="exportToTSV('combined')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 px-4 rounded-lg transition shadow-md whitespace-nowrap text-sm" title="Export current selection to TSV">
+                                    <i class="fas fa-file-download mr-1"></i> TSV
+                                </button>
+                                <button onclick="openInteractiveNetworkGraph('combined')" class="bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 px-4 rounded-lg transition shadow-md whitespace-nowrap text-sm" title="Generate Interactive Network Graph">
+                                    <i class="fas fa-project-diagram mr-1"></i> Graph
+                                </button>
+                            </div>
+                        </div>
+                        ${extraScientificFilters}`;
+                } else {
+                    searchCardBody = `
+                        <h2 class="text-xl font-bold mb-4 flex items-center gap-2 text-scientific-blue">
+                            <i class="fas ${cfg.icon}"></i> ${escapeHtml(cfg.title)}
+                        </h2>
+                        <div class="flex flex-col md:flex-row gap-3">
+                            <input type="text" id="${sec}-search-input" list="${cfg.datalist}" placeholder="${escapeAttr(cfg.placeholder)}"
+                                   class="w-full md:flex-grow px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-scientific-light text-sm">
+                            ${categorySelect}
+                            ${effectSelect}
+                            <div class="flex gap-2">
+                                <button onclick="runSearch('${sec}')" class="bg-scientific-blue hover:bg-scientific-light text-white font-bold py-2.5 px-6 rounded-lg transition shadow-md whitespace-nowrap flex-grow md:flex-grow-0 text-sm">
+                                    Search
+                                </button>
+                                <button onclick="exportToTSV('${sec}')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 px-4 rounded-lg transition shadow-md whitespace-nowrap text-sm" title="Export current selection to TSV">
+                                    <i class="fas fa-file-download mr-1"></i> TSV
+                                </button>
+                                <button onclick="openInteractiveNetworkGraph('${sec}')" class="bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 px-4 rounded-lg transition shadow-md whitespace-nowrap text-sm" title="Generate Interactive Network Graph">
+                                    <i class="fas fa-project-diagram mr-1"></i> Graph
+                                </button>
+                            </div>
+                        </div>
+                        ${extraScientificFilters}`;
+                }
+
+                const buildSidebarBox = (role, title, maxHeightClass) => `
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 ${maxHeightClass} flex flex-col">
+                        <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex justify-between items-center gap-1">
+                            <span class="truncate">${escapeHtml(title)}</span>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button onclick="toggleVisibleCheckboxes('${sec}', '${role}', true)" class="text-slate-400 hover:text-scientific-light transition" title="Select all visible"><i class="fas fa-check-double"></i></button>
+                                <button onclick="toggleVisibleCheckboxes('${sec}', '${role}', false)" class="text-slate-400 hover:text-red-500 transition" title="Deselect all visible"><i class="fas fa-square"></i></button>
+                                <span id="${sec}-${role}-aside-count" class="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-bold">0</span>
+                            </div>
+                        </h3>
+                        <input type="text" id="${sec}-${role}-sidebar-search" oninput="filterSidebarOptions(this, 'dynamic-${sec}-${role}-container')" placeholder="Filter options..."
+                               class="w-full text-xs px-2 py-1.5 mb-2 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-scientific-light">
+                        <div id="${sec}-${role}-checkbox-container" class="overflow-y-auto space-y-1.5 pr-1 text-sm text-slate-700 flex-grow py-1 italic text-slate-400">
+                            No active search.
+                        </div>
+                    </div>`;
+
+                const leftSidebar = cfg.tertiaryTitle
+                    ? `<div class="lg:col-span-1 space-y-4 lg:sticky lg:top-4">
+                           ${buildSidebarBox('primary', cfg.primaryTitle, 'max-h-[280px]')}
+                           ${buildSidebarBox('tertiary', cfg.tertiaryTitle, 'max-h-[280px]')}
+                       </div>`
+                    : `<div class="lg:col-span-1 lg:sticky lg:top-4">
+                           ${buildSidebarBox('primary', cfg.primaryTitle, 'max-h-[580px]')}
+                       </div>`;
+
+                const rightSidebar = `
+                    <div class="lg:col-span-1 lg:sticky lg:top-4">
+                        ${buildSidebarBox('secondary', cfg.secondaryTitle, 'max-h-[580px]')}
+                    </div>`;
+
+                const thHtml = cfg.columns.map(col => {
+                    const helpBtn = col.key === 'effect'
+                        ? `<button type="button" onclick="event.stopPropagation(); openScoreInfoModal()" class="ml-1 text-scientific-light hover:text-scientific-blue" title="Explain Consensus Score"><i class="fas fa-circle-question"></i></button>`
+                        : '';
+                    return `<th onclick="handleSort('${sec}', '${col.key}')" class="py-3 px-4 cursor-pointer hover:bg-slate-100 transition whitespace-nowrap ${col.center ? 'text-center' : ''}">
+                        ${escapeHtml(col.label)}${helpBtn}
+                        <span id="sort-icon-${sec}-${col.key}" class="ml-1 text-xs text-slate-400"></span>
+                    </th>`;
+                }).join('');
+
+                allHtml += `
+                <section id="section-${sec}" class="${hiddenClass} space-y-6 fade-in">
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                        ${searchCardBody}
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-6 gap-6 items-start">
+                        ${leftSidebar}
+
+                        <div class="lg:col-span-4 bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
+                            <!-- Barra superior de resumen y paginación -->
+                            <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                                <span id="${sec}-results-summary" class="font-semibold">No active search</span>
+                                <div class="flex items-center gap-2">
+                                    <label class="flex items-center gap-1">
+                                        Rows:
+                                        <select id="${sec}-page-size" onchange="changePageSize('${sec}', this.value)" class="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-semibold">
+                                            <option value="50">50</option>
+                                            <option value="100" selected>100</option>
+                                            <option value="250">250</option>
+                                            <option value="0">All</option>
+                                        </select>
+                                    </label>
+                                    <button onclick="changePage('${sec}', -1)" id="${sec}-prev-btn" disabled class="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 transition">
+                                        <i class="fas fa-chevron-left"></i>
+                                    </button>
+                                    <span id="${sec}-page-indicator" class="font-bold min-w-[60px] text-center">Page 1 / 1</span>
+                                    <button onclick="changePage('${sec}', 1)" id="${sec}-next-btn" disabled class="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 transition">
+                                        <i class="fas fa-chevron-right"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="overflow-x-auto max-h-[540px]">
+                                <table class="w-full text-left border-collapse">
+                                    <thead class="sticky top-0 bg-slate-50 shadow-sm z-10 border-b border-slate-200 text-slate-500 text-xs uppercase select-none">
+                                        <tr>${thHtml}</tr>
+                                    </thead>
+                                    <tbody id="${sec}-results-body" class="divide-y divide-slate-100 text-sm">
+                                        <tr><td colspan="${cfg.columns.length}" class="py-10 text-center text-slate-400 italic">Perform a search to see the results.</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        ${rightSidebar}
+                    </div>
+                </section>`;
+            });
+
+            root.innerHTML = allHtml;
+            attachSearchInputListeners();
+        }
+
+        function attachSearchInputListeners() {
+            ['food', 'bacteria', 'health_group', 'paper'].forEach(sec => {
+                const inp = document.getElementById(`${sec}-search-input`);
+                if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(sec); });
+            });
+            ['combined-food-input', 'combined-bacteria-input', 'combined-health-input'].forEach(id => {
+                const inp = document.getElementById(id);
+                if (inp) {
+                    inp.addEventListener('keydown', e => { if (e.key === 'Enter') runSearch('combined'); });
+                    setupMultiTermAutocomplete(inp);
+                }
+            });
+        }
+
+        // ==================== AUTOCOMPLETADO MULTI-TÉRMINO (COMBINED SEARCH) ====================
+        function setupMultiTermAutocomplete(inputEl) {
+            const vocabKey = inputEl.getAttribute('data-multi-ac');
+            let listEl = null;
+
+            function closeList() {
+                if (listEl) { listEl.remove(); listEl = null; }
+            }
+
+            inputEl.addEventListener('input', () => {
+                closeList();
+                const raw = inputEl.value;
+                const parts = raw.split(',');
+                const currentToken = parts[parts.length - 1].trim().toLowerCase();
+                if (currentToken.length < 1) return;
+
+                const source = vocabCache[vocabKey] || [];
+                const matches = source.filter(item => item.toLowerCase().includes(currentToken)).slice(0, 12);
+                if (matches.length === 0) return;
+
+                listEl = document.createElement('div');
+                listEl.className = 'autocomplete-list';
+                matches.forEach(match => {
+                    const div = document.createElement('div');
+                    div.className = 'autocomplete-item';
+                    div.textContent = match;
+                    div.addEventListener('mousedown', (e) => {
+                        e.preventDefault();
+                        parts[parts.length - 1] = (parts.length > 1 ? ' ' : '') + match;
+                        inputEl.value = parts.join(',') + ', ';
+                        closeList();
+                        inputEl.focus();
+                    });
+                    listEl.appendChild(div);
+                });
+                inputEl.parentNode.appendChild(listEl);
+            });
+
+            inputEl.addEventListener('blur', () => setTimeout(closeList, 120));
+        }
+
+        // ==================== DELEGACIÓN GLOBAL DE EVENTOS (MODALES Y TABLAS) ====================
+        document.addEventListener('click', (e) => {
+            // Cerrar modales al clicar en el backdrop oscuro
+            if (e.target.hasAttribute('data-modal-backdrop')) {
+                e.target.classList.add('hidden');
+                return;
+            }
+
+            const btn = e.target.closest('[data-action]');
+            if (!btn) return;
+            const action = btn.getAttribute('data-action');
+            const val = btn.getAttribute('data-value');
+            if (action === 'show-bacteria') showBacteriaDetails(val);
+            else if (action === 'show-paper') showPaperDetails(val);
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                ['paper-modal', 'bacteria-modal', 'graph-modal', 'score-info-modal'].forEach(closeModal);
+            }
+        });
+
+        function closeModal(id) {
+            const el = document.getElementById(id);
+            if (el) el.classList.add('hidden');
+        }
+
+        function openScoreInfoModal() {
+            document.getElementById('score-info-modal').classList.remove('hidden');
+        }
+
+        // ==================== CÁLCULO DE SCORE PARA PARES FOOD / TAXON ====================
+        function calcularScore(nIncrease, nDecrease, p = 1.0) {
+            const N = nIncrease + nDecrease;
+            if (N === 0) return 0.0;
+            const nMaj = Math.max(nIncrease, nDecrease);
+            const concordancia = Math.pow((2 * nMaj - N) / N, p);
+            const evidencia = Math.min(1.0, Math.log(N + 1) / Math.log(11));
+            return Math.round(100.0 * concordancia * evidencia * 100) / 100;
+        }
+
+        function buildPairScoresCache() {
+            pairScoreMap.clear();
+            if (!db) return;
+            try {
+                const query = `
+                    SELECT
+                        f.name AS food,
+                        b.name AS bacteria,
+                        SUM(CASE WHEN LOWER(TRIM(fbe.effect)) = 'increase' THEN 1 ELSE 0 END) AS n_inc,
+                        SUM(CASE WHEN LOWER(TRIM(fbe.effect)) = 'decrease' THEN 1 ELSE 0 END) AS n_dec
+                    FROM food_bacteria_effects fbe
+                    JOIN foods f ON fbe.food_id = f.id
+                    JOIN bacteria b ON fbe.bacteria_id = b.id
+                    GROUP BY f.name, b.name;
+                `;
+                const res = db.exec(query);
+                if (res && res.length > 0 && res[0].values) {
+                    res[0].values.forEach(row => {
+                        const foodName = row[0] ? row[0].toString() : '';
+                        const bacName = row[1] ? row[1].toString() : '';
+                        const nInc = Number(row[2]) || 0;
+                        const nDec = Number(row[3]) || 0;
+                        const absScore = calcularScore(nInc, nDec, 1.0);
+                        pairScoreMap.set(`${foodName}||${bacName}`, { absScore, nInc, nDec });
+                    });
+                }
+            } catch (err) {
+                console.error("Error computing pair scores:", err);
+            }
+        }
+
+        function getPairInfo(food, bacteria) {
+            return pairScoreMap.get(`${food || ''}||${bacteria || ''}`) || { absScore: 0.0, nInc: 0, nDec: 0 };
+        }
+
+        function getPairScore(food, bacteria, effect) {
+            const info = getPairInfo(food, bacteria);
+            if (!info || info.absScore === 0) return 0.0;
+            const eff = (effect || '').toString().trim().toLowerCase();
+            if (eff === 'increase' && info.nInc < info.nDec) return -info.absScore;
+            if (eff === 'decrease' && info.nDec < info.nInc) return -info.absScore;
+            if (eff === 'no_effect') return 0.0;
+            return info.absScore;
+        }
+
+        // ==================== INICIALIZACIÓN TRAS CARGAR BD ====================
+        function onDatabaseReady() {
+            buildPairScoresCache();
+            populateMetadataVocabAndFilters();
+
+            document.getElementById('db-upload-section').classList.add('hidden');
+            document.getElementById('main-app-section').classList.remove('hidden');
+
+            document.getElementById('db-status-icon').className = "fas fa-database text-emerald-400";
+            document.getElementById('db-status-text').textContent = "Database connected";
+
+            loadStatistics();
+        }
+
+        function populateMetadataVocabAndFilters() {
+            if (!db) return;
+            try {
+                const fetchCol = (sql) => {
+                    const r = db.exec(sql);
+                    return (r.length > 0 && r[0].values) ? r[0].values.map(v => v[0]).filter(Boolean) : [];
+                };
+
+                vocabCache.foods = fetchCol("SELECT name FROM foods ORDER BY name ASC");
+                vocabCache.bacteria = fetchCol("SELECT name FROM bacteria ORDER BY name ASC");
+                vocabCache.health = fetchCol("SELECT name FROM health_groups ORDER BY name ASC");
+                vocabCache.papers = fetchCol("SELECT archivo_origen FROM papers ORDER BY archivo_origen ASC");
+                vocabCache.studyTypes = fetchCol("SELECT DISTINCT study_type FROM food_bacteria_effects WHERE study_type IS NOT NULL AND TRIM(study_type) != '' ORDER BY study_type ASC");
+                vocabCache.sequencings = fetchCol("SELECT DISTINCT sequencing FROM food_bacteria_effects WHERE sequencing IS NOT NULL AND TRIM(sequencing) != '' ORDER BY sequencing ASC");
+
+                const fillDatalist = (id, list) => {
+                    const dl = document.getElementById(id);
+                    if (!dl) return;
+                    dl.innerHTML = list.map(v => `<option value="${escapeAttr(v)}"></option>`).join('');
+                };
+                fillDatalist('datalist-foods', vocabCache.foods);
+                fillDatalist('datalist-bacteria', vocabCache.bacteria);
+                fillDatalist('datalist-health', vocabCache.health);
+                fillDatalist('datalist-papers', vocabCache.papers);
+
+                document.querySelectorAll('.study-type-select').forEach(sel => {
+                    sel.innerHTML = `<option value="ALL">All Study Types</option>` +
+                        vocabCache.studyTypes.map(v => `<option value="${escapeAttr(v)}">${escapeHtml(v)}</option>`).join('');
+                });
+                document.querySelectorAll('.sequencing-select').forEach(sel => {
+                    sel.innerHTML = `<option value="ALL">All Experimental Methods</option>` +
+                        vocabCache.sequencings.map(v => `<option value="${escapeAttr(v)}">${escapeHtml(v)}</option>`).join('');
+                });
+            } catch (err) {
+                console.error("Error populating filters/vocab:", err);
+            }
+        }
+
+        // ==================== CARGA AUTOMÁTICA Y MANUAL DE BD ====================
+        async function initAutoLoadDB() {
+            if (db) return;
+            const msgEl = document.getElementById('db-load-message');
+            const statusIcon = document.getElementById('db-status-icon');
+            const statusText = document.getElementById('db-status-text');
+
+            try {
+                msgEl.textContent = `Downloading ${REPO_DB_FILENAME} from repository...`;
+                const response = await fetch(REPO_DB_FILENAME);
+                if (!response.ok) throw new Error(`HTTP ${response.status} - Could not find ${REPO_DB_FILENAME}`);
+
+                const arrayBuffer = await response.arrayBuffer();
+                msgEl.textContent = "Initializing SQLite WebAssembly engine...";
+                const SQL = await initSqlJs({
+                    locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${file}`
+                });
+
+                db = new SQL.Database(new Uint8Array(arrayBuffer));
+                onDatabaseReady();
+            } catch (err) {
+                console.warn("Automatic DB load failed:", err);
+                msgEl.textContent = "Automatic fetch failed: " + err.message;
+                document.getElementById('loading-spinner').classList.add('hidden');
+                document.getElementById('manual-fallback').classList.remove('hidden');
+
+                statusIcon.className = "fas fa-database text-red-400";
+                statusText.textContent = "Database disconnected";
+            }
+        }
+
+        document.getElementById('db-file-input').addEventListener('change', async function(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            document.getElementById('loading-spinner').classList.remove('hidden');
+            document.getElementById('manual-fallback').classList.add('hidden');
+
+            try {
+                const SQL = await initSqlJs({ locateFile: f => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${f}` });
+                const reader = new FileReader();
+                reader.onload = function() {
+                    db = new SQL.Database(new Uint8Array(reader.result));
+                    onDatabaseReady();
+                };
+                reader.readAsArrayBuffer(file);
+            } catch (err) {
+                alert("Error loading the database: " + err.message);
+                document.getElementById('loading-spinner').classList.add('hidden');
+                document.getElementById('manual-fallback').classList.remove('hidden');
+            }
+        });
+
+        // ==================== SISTEMA DE PESTAÑAS ====================
+        function showSection(section) {
+            const sections = ['food', 'bacteria', 'health_group', 'combined', 'paper', 'statistics'];
+            sections.forEach(sec => {
+                document.getElementById(`section-${sec}`).classList.add('hidden');
+                document.getElementById(`tab-${sec}`).className = 'py-4 px-3 font-semibold text-slate-400 border-b-2 border-transparent hover:text-slate-600 transition whitespace-nowrap';
+            });
+
+            document.getElementById(`section-${section}`).classList.remove('hidden');
+            document.getElementById(`tab-${section}`).className = 'py-4 px-3 font-semibold text-scientific-blue border-b-2 border-scientific-blue transition whitespace-nowrap';
+
+            if (section !== 'statistics') {
+                document.getElementById('stat-detail-menu').classList.add('hidden');
+            }
+        }
+
+        // ==================== CONSULTAS SQL UNIFICADAS ====================
+        function parseCommaTerms(rawInput) {
+            if (!rawInput) return [];
+            return rawInput.split(',').map(t => t.trim().toLowerCase()).filter(t => t.length > 0);
+        }
+
+        function clearCombinedSearch() {
+            document.getElementById('combined-food-input').value = '';
+            document.getElementById('combined-bacteria-input').value = '';
+            document.getElementById('combined-health-input').value = '';
+            document.getElementById('combined-category-filter').value = 'ALL';
+            document.getElementById('combined-effect-filter').value = 'ALL';
+            document.getElementById('combined-study-filter').value = 'ALL';
+            document.getElementById('combined-seq-filter').value = 'ALL';
+            document.getElementById('combined-score-filter').value = 'ALL';
+        }
+
+        function runSearch(sec) {
+            if (!db) return;
+            const cfg = SECTIONS_CONFIG[sec];
+
+            const effectFilter = document.getElementById(`${sec}-effect-filter`).value;
+            const studyFilter = document.getElementById(`${sec}-study-filter`).value;
+            const seqFilter = document.getElementById(`${sec}-seq-filter`).value;
+            const catEl = document.getElementById(`${sec}-category-filter`);
+            const categoryFilter = catEl ? catEl.value : 'ALL';
+
+            let conditions = ['1=1'];
+            let bindParams = {};
+            let joinHealth = 'LEFT JOIN health_groups hg ON fbe.health_group_id = hg.id';
+            let orderBy = 'f.name ASC, b.name ASC';
+
+            if (sec === 'food') {
+                const input = document.getElementById('food-search-input').value.trim();
+                conditions.push('f.name LIKE $searchTerm');
+                bindParams['$searchTerm'] = `%${input}%`;
+            } else if (sec === 'bacteria') {
+                const input = document.getElementById('bacteria-search-input').value.trim();
+                conditions.push('b.name LIKE $searchTerm');
+                bindParams['$searchTerm'] = `%${input}%`;
+                orderBy = 'b.name ASC, f.name ASC';
+            } else if (sec === 'health_group') {
+                const input = document.getElementById('health_group-search-input').value.trim();
+                joinHealth = 'JOIN health_groups hg ON fbe.health_group_id = hg.id';
+                conditions.push('hg.name LIKE $searchTerm');
+                bindParams['$searchTerm'] = `%${input}%`;
+                orderBy = 'hg.name ASC, f.name ASC';
+            } else if (sec === 'paper') {
+                const input = document.getElementById('paper-search-input').value.trim();
+                conditions.push(`(
+                    p.archivo_origen LIKE $searchTerm OR
+                    COALESCE(p.titulo, '') LIKE $searchTerm OR
+                    COALESCE(p.doi, '') LIKE $searchTerm OR
+                    COALESCE(p.autores, '') LIKE $searchTerm OR
+                    COALESCE(p.pmid, '') LIKE $searchTerm OR
+                    COALESCE(p.pmcid_limpio, '') LIKE $searchTerm
+                )`);
+                bindParams['$searchTerm'] = `%${input}%`;
+                orderBy = 'p.archivo_origen ASC, f.name ASC';
+            } else if (sec === 'combined') {
+                const foodTerms = parseCommaTerms(document.getElementById('combined-food-input').value);
+                const bacteriaTerms = parseCommaTerms(document.getElementById('combined-bacteria-input').value);
+                const healthTerms = parseCommaTerms(document.getElementById('combined-health-input').value);
+
+                if (foodTerms.length > 0) {
+                    const ph = foodTerms.map((_, i) => `$food_${i}`);
+                    conditions.push(`LOWER(TRIM(f.name)) IN (${ph.join(', ')})`);
+                    foodTerms.forEach((t, i) => { bindParams[`$food_${i}`] = t; });
+                }
+                if (bacteriaTerms.length > 0) {
+                    const ph = bacteriaTerms.map((_, i) => `$bac_${i}`);
+                    conditions.push(`LOWER(TRIM(b.name)) IN (${ph.join(', ')})`);
+                    bacteriaTerms.forEach((t, i) => { bindParams[`$bac_${i}`] = t; });
+                }
+                if (healthTerms.length > 0) {
+                    const ph = healthTerms.map((_, i) => `$hg_${i}`);
+                    conditions.push(`LOWER(TRIM(COALESCE(hg.name, 'General/Unspecified'))) IN (${ph.join(', ')})`);
+                    healthTerms.forEach((t, i) => { bindParams[`$hg_${i}`] = t; });
+                }
+            }
+
+            if (effectFilter !== 'ALL') {
+                conditions.push('LOWER(TRIM(fbe.effect)) = $effectTerm');
+                bindParams['$effectTerm'] = effectFilter;
+            }
+            if (categoryFilter !== 'ALL') {
+                conditions.push('f.category = $categoryTerm');
+                bindParams['$categoryTerm'] = categoryFilter;
+            }
+            if (studyFilter !== 'ALL') {
+                conditions.push('fbe.study_type = $studyTerm');
+                bindParams['$studyTerm'] = studyFilter;
+            }
+            if (seqFilter !== 'ALL') {
+                conditions.push('fbe.sequencing = $seqTerm');
+                bindParams['$seqTerm'] = seqFilter;
+            }
+
+            const query = `
+                SELECT
+                    f.name AS food,
+                    COALESCE(f.category, 'Unclassified') AS category,
+                    b.name AS bacteria,
+                    fbe.effect,
+                    fbe.magnitude,
+                    fbe.context,
+                    fbe.study_type,
+                    fbe.sequencing,
+                    COALESCE(hg.name, 'General/Unspecified') AS health_group,
+                    p.archivo_origen
+                FROM food_bacteria_effects fbe
+                JOIN foods f ON fbe.food_id = f.id
+                JOIN bacteria b ON fbe.bacteria_id = b.id
+                JOIN papers p ON fbe.paper_id = p.id
+                ${joinHealth}
+                WHERE ${conditions.join(' AND ')}
+                ORDER BY ${orderBy};
+            `;
+
+            try {
+                const stmt = db.prepare(query);
+                stmt.bind(bindParams);
+
+                const results = [];
+                const primarySet = new Set();
+                const secondarySet = new Set();
+                const tertiarySet = new Set();
+
+                while (stmt.step()) {
+                    const row = stmt.getAsObject();
+                    row.health_group = row.health_group || 'General/Unspecified';
+                    row.score = getPairScore(row.food, row.bacteria, row.effect);
+                    results.push(row);
+                    primarySet.add(row[cfg.primaryField]);
+                    secondarySet.add(row[cfg.secondaryField]);
+                    if (cfg.tertiaryField) tertiarySet.add(row[cfg.tertiaryField]);
+                }
+                stmt.free();
+
+                const st = sectionState[sec];
+                st.rawResults = results;
+                st.sortCol = null;
+                st.sortDir = 'asc';
+                st.page = 1;
+                updateSortIcons(sec);
+
+                ['primary', 'secondary', 'tertiary'].forEach(role => {
+                    const inp = document.getElementById(`${sec}-${role}-sidebar-search`);
+                    if (inp) inp.value = '';
+                });
+
+                renderSidebarFilters(sec, 'primary', Array.from(primarySet).sort(), !!cfg.primaryItalic);
+                renderSidebarFilters(sec, 'secondary', Array.from(secondarySet).sort(), !!cfg.secondaryItalic);
+                if (cfg.tertiaryField) {
+                    renderSidebarFilters(sec, 'tertiary', Array.from(tertiarySet).sort(), false);
+                }
+
+                applyCombinedFilters(sec, true);
+            } catch (e) {
+                console.error(`SQL Error in ${sec}:`, e);
+                alert("Database query error: " + e.message);
+            }
+        }
+
+        // ==================== FILTROS LATERALES, ORDENACIÓN Y PAGINACIÓN ====================
+        function renderSidebarFilters(sec, role, itemsList, isItalic) {
+            const container = document.getElementById(`${sec}-${role}-checkbox-container`);
+            const countEl = document.getElementById(`${sec}-${role}-aside-count`);
+            if (!container || !countEl) return;
+
+            countEl.textContent = itemsList.length;
+            if (itemsList.length === 0) {
+                container.innerHTML = `<p class="italic text-slate-400 text-xs">No matching terms.</p>`;
+                return;
+            }
+
+            const classMarker = `dynamic-${sec}-${role}-filter`;
+            const containerMarker = `dynamic-${sec}-${role}-container`;
+            const italicCls = isItalic ? 'italic' : '';
+
+            container.innerHTML = itemsList.map(item => `
+                <label class="${containerMarker} flex items-center gap-2 px-2 py-1 hover:bg-slate-50 rounded cursor-pointer transition select-none" data-text="${escapeAttr(item.toLowerCase())}">
+                    <input type="checkbox" value="${escapeAttr(item)}" checked
+                           class="rounded text-scientific-blue focus:ring-scientific-light h-4 w-4 ${classMarker}"
+                           onchange="applyCombinedFilters('${sec}', true)">
+                    <span class="truncate font-medium text-slate-700 ${italicCls}" title="${escapeAttr(item)}">${escapeHtml(item)}</span>
+                </label>
+            `).join('');
+        }
+
+        function filterSidebarOptions(inputElement, elementsClassName) {
+            const searchText = inputElement.value.trim().toLowerCase();
+            const elements = document.querySelectorAll(`.${elementsClassName}`);
+            elements.forEach(el => {
+                const text = el.getAttribute('data-text') || '';
+                el.classList.toggle('hidden', !text.includes(searchText));
+            });
+        }
+
+        function toggleVisibleCheckboxes(sec, role, checkState) {
+            const labels = document.querySelectorAll(`.dynamic-${sec}-${role}-container`);
+            let changed = false;
+            labels.forEach(label => {
+                if (!label.classList.contains('hidden')) {
+                    const cb = label.querySelector('input[type="checkbox"]');
+                    if (cb && cb.checked !== checkState) {
+                        cb.checked = checkState;
+                        changed = true;
+                    }
+                }
+            });
+            if (changed) applyCombinedFilters(sec, true);
+        }
+
+        function getFilteredDataset(sec) {
+            const cfg = SECTIONS_CONFIG[sec];
+            const st = sectionState[sec];
+
+            const activePrimary = new Set(
+                Array.from(document.querySelectorAll(`.dynamic-${sec}-primary-filter`))
+                    .filter(cb => cb.checked).map(cb => cb.value)
+            );
+            const activeSecondary = new Set(
+                Array.from(document.querySelectorAll(`.dynamic-${sec}-secondary-filter`))
+                    .filter(cb => cb.checked).map(cb => cb.value)
+            );
+            const activeTertiary = cfg.tertiaryField ? new Set(
+                Array.from(document.querySelectorAll(`.dynamic-${sec}-tertiary-filter`))
+                    .filter(cb => cb.checked).map(cb => cb.value)
+            ) : null;
+
+            const scoreFilterEl = document.getElementById(`${sec}-score-filter`);
+            const scoreFilter = scoreFilterEl ? scoreFilterEl.value : 'ALL';
+
+            return st.rawResults.filter(row => {
+                if (!activePrimary.has(row[cfg.primaryField])) return false;
+                if (!activeSecondary.has(row[cfg.secondaryField])) return false;
+                if (activeTertiary && !activeTertiary.has(row[cfg.tertiaryField])) return false;
+
+                if (scoreFilter === 'CONSENSUS' && row.score < 0) return false;
+                if (scoreFilter === 'GTE50' && row.score < 50) return false;
+                if (scoreFilter === 'GTE75' && row.score < 75) return false;
+                if (scoreFilter === 'NEGATIVE' && row.score >= 0) return false;
+
+                return true;
+            });
+        }
+
+        function handleSort(sec, columnName) {
+            const st = sectionState[sec];
+            if (st.sortCol === columnName) {
+                st.sortDir = st.sortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                st.sortCol = columnName;
+                st.sortDir = columnName === 'effect' ? 'desc' : 'asc';
+            }
+            updateSortIcons(sec);
+            applyCombinedFilters(sec, true);
+        }
+
+        function updateSortIcons(sec) {
+            const cfg = SECTIONS_CONFIG[sec];
+            const st = sectionState[sec];
+            cfg.columns.forEach(col => {
+                const el = document.getElementById(`sort-icon-${sec}-${col.key}`);
+                if (el) el.textContent = (st.sortCol === col.key) ? (st.sortDir === 'asc' ? '▲' : '▼') : '';
+            });
+        }
+
+        function sortDataset(dataset, sec) {
+            const st = sectionState[sec];
+            if (!st.sortCol) return dataset;
+            const col = st.sortCol;
+            const mult = st.sortDir === 'asc' ? 1 : -1;
+
+            return dataset.slice().sort((a, b) => {
+                if (col === 'effect') {
+                    if (a.score !== b.score) return (a.score - b.score) * mult;
+                }
+                const valA = a[col] ? a[col].toString().toLowerCase() : '';
+                const valB = b[col] ? b[col].toString().toLowerCase() : '';
+                if (valA < valB) return -1 * mult;
+                if (valA > valB) return 1 * mult;
+                return 0;
+            });
+        }
+
+        function applyCombinedFilters(sec, resetPage = false) {
+            const st = sectionState[sec];
+            let filtered = getFilteredDataset(sec);
+            filtered = sortDataset(filtered, sec);
+            st.filteredResults = filtered;
+            if (resetPage) st.page = 1;
+            renderPagedTable(sec);
+        }
+
+        function changePageSize(sec, val) {
+            const st = sectionState[sec];
+            st.pageSize = parseInt(val, 10) || 0;
+            st.page = 1;
+            renderPagedTable(sec);
+        }
+
+        function changePage(sec, delta) {
+            const st = sectionState[sec];
+            const total = st.filteredResults.length;
+            const totalPages = st.pageSize > 0 ? Math.max(1, Math.ceil(total / st.pageSize)) : 1;
+            st.page = Math.min(totalPages, Math.max(1, st.page + delta));
+            renderPagedTable(sec);
+        }
+
+        function getCategoryBadge(cat) {
+            if (!cat || cat === 'Unclassified') {
+                return '<span class="bg-slate-100 text-slate-600 px-2 py-0.5 rounded text-xs">Unclassified</span>';
+            }
+            const styles = {
+                'Foods': ['bg-emerald-100 text-emerald-800', 'Foods'],
+                'Nutrients and metabolites': ['bg-cyan-100 text-cyan-800', 'Nutrients & Met.'],
+                'Diets': ['bg-amber-100 text-amber-800', 'Diets'],
+                'Plants and subproducts': ['bg-lime-100 text-lime-800', 'Plants'],
+                'Probiotics and fermented products': ['bg-purple-100 text-purple-800', 'Probiotics']
+            };
+            const hit = styles[cat];
+            if (hit) return `<span class="${hit[0]} px-2 py-0.5 rounded text-xs font-semibold whitespace-nowrap">${hit[1]}</span>`;
+            return `<span class="bg-slate-100 text-slate-700 px-2 py-0.5 rounded text-xs">${escapeHtml(cat)}</span>`;
+        }
+
+        function renderEffectWithScore(row) {
+            const eff = (row.effect || '').toLowerCase();
+            const badgeColor = eff === 'increase' ? 'bg-blue-100 text-blue-800' :
+                               eff === 'decrease' ? 'bg-amber-100 text-amber-800' :
+                               'bg-slate-100 text-slate-700';
+
+            const info = getPairInfo(row.food, row.bacteria);
+            const scoreVal = row.score;
+            const isNegative = scoreVal < 0;
+            const scoreBoxStyle = isNegative
+                ? 'text-red-700 bg-red-50 border-red-200'
+                : 'text-slate-600 bg-slate-100 border-slate-200';
+            const scoreNumberStyle = isNegative ? 'text-red-700' : 'text-scientific-blue';
+            const scoreTitle = isNegative
+                ? `Minority direction score (-100 to 0). Global evidence: ${info.nInc} increase, ${info.nDec} decrease.`
+                : `Consensus direction score (0 to 100). Global evidence: ${info.nInc} increase, ${info.nDec} decrease.`;
+
+            return `
+                <div class="flex flex-col items-start gap-1">
+                    <span class="${badgeColor} px-2 py-0.5 rounded text-xs font-bold uppercase whitespace-nowrap">${escapeHtml(row.effect || 'N/A')}</span>
+                    <span class="text-xs font-semibold ${scoreBoxStyle} border px-2 py-0.5 rounded whitespace-nowrap" title="${escapeAttr(scoreTitle)}">
+                        <strong class="${scoreNumberStyle}">${scoreVal.toFixed(2)}</strong>
+                        <span class="text-[10px] opacity-75 ml-1">(&uarr;${info.nInc}/&darr;${info.nDec})</span>
+                    </span>
+                </div>
+            `;
+        }
+
+        function renderCell(sec, colKey, row) {
+            switch (colKey) {
+                case 'food':
+                    return `<td class="py-3 px-4 font-bold text-slate-700">${escapeHtml(row.food)}</td>`;
+                case 'category':
+                    return `<td class="py-3 px-4">${getCategoryBadge(row.category)}</td>`;
+                case 'bacteria':
+                    return `<td class="py-3 px-4 font-bold italic text-scientific-blue">
+                        <button type="button" data-action="show-bacteria" data-value="${escapeAttr(row.bacteria)}" class="hover:text-scientific-light hover:underline text-left transition">${escapeHtml(row.bacteria)}</button>
+                    </td>`;
+                case 'effect':
+                    return `<td class="py-3 px-4">${renderEffectWithScore(row)}</td>`;
+                case 'context': {
+                    const ctx = escapeHtml(row.context || '');
+                    const mag = row.magnitude ? ` <span class="text-slate-400">(${escapeHtml(row.magnitude)})</span>` : '';
+                    return `<td class="py-3 px-4 text-xs text-slate-600">${ctx}${mag}</td>`;
+                }
+                case 'study_type':
+                    return `<td class="py-3 px-4 text-xs text-slate-600">${escapeHtml(row.study_type || 'N/A')}</td>`;
+                case 'sequencing':
+                    return `<td class="py-3 px-4 text-xs text-slate-600">${escapeHtml(row.sequencing || 'N/A')}</td>`;
+                case 'health_group': {
+                    const cls = sec === 'health_group' ? 'font-bold text-rose-600' : 'text-xs font-medium text-emerald-700';
+                    return `<td class="py-3 px-4 ${cls}">${escapeHtml(row.health_group)}</td>`;
+                }
+                case 'archivo_origen': {
+                    const align = sec === 'paper' ? '' : 'text-center';
+                    const icon = sec === 'paper' ? 'fa-file-alt text-slate-400' : 'fa-file-pdf';
+                    return `<td class="py-3 px-4 text-xs ${align}">
+                        <button type="button" data-action="show-paper" data-value="${escapeAttr(row.archivo_origen)}" class="text-scientific-light hover:text-scientific-blue hover:underline font-medium transition whitespace-nowrap">
+                            <i class="fas ${icon} mr-1"></i>${escapeHtml(row.archivo_origen)}
+                        </button>
+                    </td>`;
+                }
+                default:
+                    return `<td class="py-3 px-4 text-xs">${escapeHtml(row[colKey] || '')}</td>`;
+            }
+        }
+
+        function renderPagedTable(sec) {
+            const cfg = SECTIONS_CONFIG[sec];
+            const st = sectionState[sec];
+            const total = st.filteredResults.length;
+            const totalPages = st.pageSize > 0 ? Math.max(1, Math.ceil(total / st.pageSize)) : 1;
+            if (st.page > totalPages) st.page = totalPages;
+
+            const startIdx = st.pageSize > 0 ? (st.page - 1) * st.pageSize : 0;
+            const endIdx = st.pageSize > 0 ? Math.min(total, startIdx + st.pageSize) : total;
+            const pageSlice = st.filteredResults.slice(startIdx, endIdx);
+
+            const summaryEl = document.getElementById(`${sec}-results-summary`);
+            if (total === 0) {
+                summaryEl.textContent = `Showing 0 of ${st.rawResults.length} results`;
+            } else {
+                summaryEl.textContent = `Showing ${startIdx + 1}–${endIdx} of ${total.toLocaleString()} filtered interactions (${st.rawResults.length.toLocaleString()} total)`;
+            }
+
+            document.getElementById(`${sec}-page-indicator`).textContent = `Page ${st.page} / ${totalPages}`;
+            document.getElementById(`${sec}-prev-btn`).disabled = st.page <= 1;
+            document.getElementById(`${sec}-next-btn`).disabled = st.page >= totalPages;
+
+            const tbody = document.getElementById(`${sec}-results-body`);
+            if (pageSlice.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="${cfg.columns.length}" class="text-center py-10 text-slate-400 italic">No rows match the active filter criteria.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = pageSlice.map(row =>
+                `<tr class="hover:bg-slate-50 transition">${cfg.columns.map(c => renderCell(sec, c.key, row)).join('')}</tr>`
+            ).join('');
+        }
+
+        // ==================== EXPORTACIÓN A TSV (INCLUYENDO MAGNITUDE) ====================
+        function exportToTSV(sec) {
+            const st = sectionState[sec];
+            const activeData = st.filteredResults;
+            if (!activeData || activeData.length === 0) {
+                alert("There are no rows or active filters selected to export.");
+                return;
+            }
+
+            let headers, mapRow;
+            if (sec === 'paper') {
+                headers = ["paper", "food", "bacteria", "effect", "score", "n_increase", "n_decrease", "magnitude", "context", "study_type", "sequencing", "health_group"];
+                mapRow = r => {
+                    const info = getPairInfo(r.food, r.bacteria);
+                    return [r.archivo_origen, r.food, r.bacteria, r.effect || "N/A", r.score, info.nInc, info.nDec, r.magnitude || "", r.context || "", r.study_type || "N/A", r.sequencing || "N/A", r.health_group];
+                };
+            } else if (sec === 'health_group') {
+                headers = ["health_group", "food", "bacteria", "effect", "score", "n_increase", "n_decrease", "magnitude", "context", "study_type", "sequencing", "paper"];
+                mapRow = r => {
+                    const info = getPairInfo(r.food, r.bacteria);
+                    return [r.health_group, r.food, r.bacteria, r.effect || "N/A", r.score, info.nInc, info.nDec, r.magnitude || "", r.context || "", r.study_type || "N/A", r.sequencing || "N/A", r.archivo_origen];
+                };
+            } else {
+                headers = ["food", "category", "bacteria", "effect", "score", "n_increase", "n_decrease", "magnitude", "context", "study_type", "sequencing", "health_group", "paper"];
+                mapRow = r => {
+                    const info = getPairInfo(r.food, r.bacteria);
+                    return [r.food, r.category || "Unclassified", r.bacteria, r.effect || "N/A", r.score, info.nInc, info.nDec, r.magnitude || "", r.context || "", r.study_type || "N/A", r.sequencing || "N/A", r.health_group, r.archivo_origen];
+                };
+            }
+
+            downloadTSVFromColumnsAndRows(headers, activeData.map(mapRow), `foodmicrobes_selection_${sec}`);
+        }
+
+        function downloadTSVFromColumnsAndRows(columns, rows, filenamePrefix) {
+            const cleanCell = (val) => {
+                if (val === null || val === undefined) return "";
+                return val.toString().replace(/\t/g, " ").replace(/\r?\n/g, " ");
+            };
+            const tsvContent = [columns.map(cleanCell).join("\t"), ...rows.map(r => r.map(cleanCell).join("\t"))].join("\n");
+            const blob = new Blob([tsvContent], { type: 'text/tab-separated-values;charset=utf-8;' });
+            const link = document.createElement("a");
+            if (link.download !== undefined) {
+                const url = URL.createObjectURL(blob);
+                link.setAttribute("href", url);
+                const timestamp = new Date().toISOString().slice(0, 10);
+                link.setAttribute("download", `${filenamePrefix}_${timestamp}.tsv`);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+            }
+        }
+
+        // ==================== MODALES DE BACTERIA Y PAPER ====================
+        function showBacteriaDetails(bacteriaName) {
+            if (!db) return;
+            try {
+                const stmt = db.prepare(`SELECT * FROM bacteria WHERE name = $name LIMIT 1`);
+                stmt.bind({ $name: bacteriaName });
+
+                let taxonID = '';
+                let displayName = bacteriaName;
+                if (stmt.step()) {
+                    const row = stmt.getAsObject();
+                    displayName = row.name || bacteriaName;
+                    const exactMatches = ['ncbi_id', 'taxon_id', 'taxonid', 'taxon_id_ncbi', 'id_taxon', 'taxon_ids'];
+                    for (const col of exactMatches) {
+                        if (row[col] !== undefined && row[col] !== null && String(row[col]).trim() !== '' && String(row[col]).trim() !== 'None') {
+                            taxonID = String(row[col]).trim();
+                            break;
+                        }
+                    }
+                }
+                stmt.free();
+
+                const ncbiLink = taxonID
+                    ? `<a href="https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=${encodeURIComponent(taxonID)}" target="_blank" rel="noopener noreferrer" class="text-scientific-light hover:text-scientific-blue font-bold underline inline-flex items-center gap-1 mt-1">${escapeHtml(taxonID)} <i class="fas fa-external-link-alt text-xs"></i></a>`
+                    : `<span class="text-slate-400 italic block mt-1">Not available in database</span>`;
+
+                document.getElementById('bacteria-modal-content').innerHTML = `
+                    <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm space-y-4">
+                        <div>
+                            <strong class="text-slate-500 block text-xs uppercase tracking-wider mb-1">Scientific Name</strong>
+                            <span class="text-xl font-bold text-slate-800 italic">${escapeHtml(displayName)}</span>
+                        </div>
+                        <div class="pt-3 border-t border-slate-100">
+                            <strong class="text-slate-500 block text-xs uppercase tracking-wider mb-1">Taxon ID (NCBI Browser)</strong>
+                            ${ncbiLink}
+                        </div>
+                    </div>
+                `;
+                document.getElementById('bacteria-modal').classList.remove('hidden');
+            } catch (e) {
+                console.error("Error fetching bacteria details:", e);
+                alert("Error retrieving bacteria taxonomy data.");
+            }
+        }
+
+        function showPaperDetails(archivoOrigen) {
+            if (!db) return;
+            try {
+                const stmt = db.prepare(`SELECT * FROM papers WHERE archivo_origen = $id LIMIT 1`);
+                stmt.bind({ $id: archivoOrigen });
+
+                if (stmt.step()) {
+                    const p = stmt.getAsObject();
+                    const doiLink = p.doi ? `<a href="https://doi.org/${encodeURIComponent(p.doi)}" target="_blank" rel="noopener noreferrer" class="text-scientific-light hover:underline break-all">${escapeHtml(p.doi)}</a>` : 'N/A';
+                    const pmidLink = p.pmid ? `<a href="https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(p.pmid)}" target="_blank" rel="noopener noreferrer" class="text-scientific-light hover:underline">${escapeHtml(p.pmid)}</a>` : 'N/A';
+                    const pmcidLink = p.pmcid_limpio ? `<a href="https://www.ncbi.nlm.nih.gov/pmc/articles/${encodeURIComponent(p.pmcid_limpio)}" target="_blank" rel="noopener noreferrer" class="text-scientific-light hover:underline">${escapeHtml(p.pmcid_limpio)}</a>` : 'N/A';
+
+                    document.getElementById('paper-modal-content').innerHTML = `
+                        <div class="bg-white p-6 rounded-lg border border-slate-200 shadow-sm mb-6">
+                            <h4 class="text-xl font-bold text-slate-800 mb-3 leading-tight">${escapeHtml(p.titulo || 'No Title Available')}</h4>
+                            <p class="text-sm text-scientific-blue font-medium"><i class="fas fa-users mr-1"></i> ${escapeHtml(p.autores || 'Unknown Authors')}</p>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm space-y-3">
+                                <h5 class="font-bold text-slate-700 border-b border-slate-100 pb-2 mb-3 flex items-center gap-2"><i class="fas fa-fingerprint text-slate-400"></i> Identifiers</h5>
+                                <p class="text-sm flex justify-between gap-2"><strong class="text-slate-500">Archive ID:</strong> <span class="text-slate-800 font-medium">${escapeHtml(p.archivo_origen || 'N/A')}</span></p>
+                                <p class="text-sm flex justify-between gap-2"><strong class="text-slate-500">DOI:</strong> <span class="font-medium text-right">${doiLink}</span></p>
+                                <p class="text-sm flex justify-between gap-2"><strong class="text-slate-500">PMID:</strong> <span class="font-medium">${pmidLink}</span></p>
+                                <p class="text-sm flex justify-between gap-2"><strong class="text-slate-500">PMCID:</strong> <span class="font-medium">${pmcidLink}</span></p>
+                            </div>
+                            <div class="bg-white p-5 rounded-lg border border-slate-200 shadow-sm space-y-3">
+                                <h5 class="font-bold text-slate-700 border-b border-slate-100 pb-2 mb-3 flex items-center gap-2"><i class="fas fa-book-open text-slate-400"></i> Publication Info</h5>
+                                <p class="text-sm"><strong class="text-slate-500 block text-xs uppercase mb-1">Journal</strong> <span class="font-medium text-slate-800">${escapeHtml(p.revista_completa || p.revista_abreviada || 'N/A')}</span></p>
+                                <div class="grid grid-cols-2 gap-3 mt-2">
+                                    <p class="text-sm"><strong class="text-slate-500 block text-xs uppercase">Date</strong> <span class="text-slate-800">${escapeHtml(p.fecha_publicacion || p.fecha_epub || 'N/A')}</span></p>
+                                    <p class="text-sm"><strong class="text-slate-500 block text-xs uppercase">Vol / Issue</strong> <span class="text-slate-800">${escapeHtml(p.volumen || '-')}${p.fasciculo ? ' / ' + escapeHtml(p.fasciculo) : ''}</span></p>
+                                    <p class="text-sm"><strong class="text-slate-500 block text-xs uppercase">Pages</strong> <span class="text-slate-800">${escapeHtml(p.paginas || 'N/A')}</span></p>
+                                    <p class="text-sm"><strong class="text-slate-500 block text-xs uppercase">Type</strong> <span class="text-slate-800">${escapeHtml(p.tipo_publicacion || 'N/A')}</span></p>
+                                </div>
+                                <div class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between">
+                                    <strong class="text-slate-500 text-sm">PMC Citations:</strong>
+                                    <span class="bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-xs font-bold">${p.conteo_citas_pmc !== null ? escapeHtml(p.conteo_citas_pmc) : '0'}</span>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    document.getElementById('paper-modal').classList.remove('hidden');
+                } else {
+                    alert("No metadata details found for this paper ID.");
+                }
+                stmt.free();
+            } catch (e) {
+                console.error("Error fetching paper details:", e);
+                alert("Error retrieving paper information.");
+            }
+        }
+
+        // ==================== GRAFO INTERACTIVO (CYTOSCAPE.JS) + PYTHON OPCIONAL ====================
+        function openInteractiveNetworkGraph(sec) {
+            const activeData = sectionState[sec].filteredResults;
+            if (!activeData || activeData.length === 0) {
+                alert("There are no rows or active filters selected to generate the graph.");
+                return;
+            }
+            currentGraphContext = { type: sec, data: activeData };
+            document.getElementById('graph-modal').classList.remove('hidden');
+            switchToInteractiveGraph();
+            rebuildCytoscapeFromCurrent();
+        }
+
+        function switchToInteractiveGraph() {
+            document.getElementById('cy-controls-bar').classList.remove('hidden');
+            document.getElementById('cy-wrapper').classList.remove('hidden');
+            document.getElementById('btn-cy-png').classList.remove('hidden');
+            document.getElementById('btn-py-render').classList.remove('hidden');
+
+            document.getElementById('graph-loading').classList.add('hidden');
+            document.getElementById('graph-output-img').classList.add('hidden');
+            document.getElementById('btn-back-interactive').classList.add('hidden');
+            document.getElementById('download-py-graph-btn').classList.add('hidden');
+            if (cyInstance) {
+                setTimeout(() => { cyInstance.resize(); cyInstance.fit(undefined, 30); }, 50);
+            }
+        }
+
+        function rebuildCytoscapeFromCurrent() {
+            const data = currentGraphContext.data;
+            if (!data || data.length === 0) return;
+
+            const maxEdges = parseInt(document.getElementById('cy-max-edges').value, 10) || 0;
+
+            // Agregar por par (food, bacteria) con IDs separados para evitar colisiones
+            const pairAgg = new Map();
+            data.forEach(row => {
+                const food = (row.food || '').trim();
+                const microbe = (row.bacteria || '').trim();
+                if (!food || !microbe) return;
+                const key = `${food}||${microbe}`;
+                if (!pairAgg.has(key)) pairAgg.set(key, { food, microbe, inc: 0, dec: 0, noEff: 0 });
+                const rec = pairAgg.get(key);
+                const eff = (row.effect || '').toLowerCase().trim();
+                if (eff === 'increase') rec.inc++;
+                else if (eff === 'decrease') rec.dec++;
+                else rec.noEff++;
+            });
+
+            let edgesList = Array.from(pairAgg.values()).map(e => ({
+                ...e,
+                total: e.inc + e.dec + e.noEff,
+                dominant: e.inc > e.dec ? 'increase' : (e.dec > e.inc ? 'decrease' : 'tie')
+            }));
+
+            const totalUniqueEdges = edgesList.length;
+            edgesList.sort((a, b) => b.total - a.total);
+            if (maxEdges > 0 && edgesList.length > maxEdges) {
+                edgesList = edgesList.slice(0, maxEdges);
+            }
+
+            const foodDegree = new Map();
+            const microbesSet = new Set();
+            edgesList.forEach(e => {
+                foodDegree.set(e.food, (foodDegree.get(e.food) || 0) + e.total);
+                microbesSet.add(e.microbe);
+            });
+
+            const elements = [];
+            foodDegree.forEach((deg, food) => {
+                elements.push({
+                    data: {
+                        id: `food::${food}`,
+                        label: food,
+                        nodeType: 'food',
+                        degree: deg,
+                        size: Math.min(72, 26 + Math.sqrt(deg) * 9)
+                    }
+                });
+            });
+            microbesSet.forEach(microbe => {
+                elements.push({
+                    data: {
+                        id: `microbe::${microbe}`,
+                        label: microbe,
+                        nodeType: 'microbe',
+                        size: 30
+                    }
+                });
+            });
+            edgesList.forEach((e, idx) => {
+                const pairInfo = getPairInfo(e.food, e.microbe);
+                elements.push({
+                    data: {
+                        id: `edge::${idx}`,
+                        source: `food::${e.food}`,
+                        target: `microbe::${e.microbe}`,
+                        dominant: e.dominant,
+                        inc: e.inc,
+                        dec: e.dec,
+                        total: e.total,
+                        score: pairInfo.absScore,
+                        width: Math.min(10, 1.5 + e.total * 0.8)
+                    }
+                });
+            });
+
+            const badge = document.getElementById('cy-stats-badge');
+            badge.textContent = `${foodDegree.size} foods · ${microbesSet.size} microbes · ${edgesList.length}${edgesList.length < totalUniqueEdges ? '/' + totalUniqueEdges : ''} edges`;
+
+            const infoBox = document.getElementById('cy-info-box');
+            infoBox.classList.add('hidden');
+
+            if (cyInstance) cyInstance.destroy();
+
+            cyInstance = cytoscape({
+                container: document.getElementById('cy-container'),
+                elements,
+                style: [
+                    {
+                        selector: 'node[nodeType="food"]',
+                        style: {
+                            'shape': 'round-rectangle',
+                            'background-color': '#82c91e',
+                            'border-width': 2,
+                            'border-color': '#5c940d',
+                            'width': 'data(size)',
+                            'height': 'data(size)',
+                            'label': 'data(label)',
+                            'font-size': 11,
+                            'font-weight': 'bold',
+                            'color': '#1e293b',
+                            'text-valign': 'bottom',
+                            'text-margin-y': 5,
+                            'text-background-color': '#ffffff',
+                            'text-background-opacity': 0.85,
+                            'text-background-padding': 2
+                        }
+                    },
+                    {
+                        selector: 'node[nodeType="microbe"]',
+                        style: {
+                            'shape': 'ellipse',
+                            'background-color': '#fd7e14',
+                            'border-width': 2,
+                            'border-color': '#d9480f',
+                            'width': 'data(size)',
+                            'height': 'data(size)',
+                            'label': 'data(label)',
+                            'font-size': 10,
+                            'font-style': 'italic',
+                            'font-weight': 'bold',
+                            'color': '#1e293b',
+                            'text-valign': 'bottom',
+                            'text-margin-y': 5,
+                            'text-background-color': '#ffffff',
+                            'text-background-opacity': 0.85,
+                            'text-background-padding': 2
+                        }
+                    },
+                    {
+                        selector: 'edge[dominant="increase"]',
+                        style: {
+                            'line-color': '#2b8a3e',
+                            'target-arrow-color': '#2b8a3e',
+                            'target-arrow-shape': 'triangle',
+                            'curve-style': 'bezier',
+                            'width': 'data(width)'
+                        }
+                    },
+                    {
+                        selector: 'edge[dominant="decrease"]',
+                        style: {
+                            'line-color': '#c92a2a',
+                            'line-style': 'dashed',
+                            'target-arrow-color': '#c92a2a',
+                            'target-arrow-shape': 'triangle',
+                            'curve-style': 'bezier',
+                            'width': 'data(width)'
+                        }
+                    },
+                    {
+                        selector: 'edge[dominant="tie"]',
+                        style: {
+                            'line-color': '#868e96',
+                            'line-style': 'dotted',
+                            'target-arrow-color': '#868e96',
+                            'target-arrow-shape': 'triangle',
+                            'curve-style': 'bezier',
+                            'width': 'data(width)'
+                        }
+                    },
+                    {
+                        selector: ':selected',
+                        style: {
+                            'border-width': 4,
+                            'border-color': '#1e3a8a',
+                            'overlay-opacity': 0.12
+                        }
+                    }
+                ],
+                layout: { name: document.getElementById('cy-layout-select').value, animate: false, padding: 30 }
+            });
+
+            cyInstance.on('tap', 'node', (evt) => {
+                const d = evt.target.data();
+                const extraBtn = d.nodeType === 'microbe'
+                    ? `<button type="button" data-action="show-bacteria" data-value="${escapeAttr(d.label)}" class="mt-2 text-scientific-blue hover:underline font-bold block"><i class="fas fa-external-link-alt mr-1"></i>Inspect NCBI Taxonomy</button>`
+                    : `<p class="text-slate-500 mt-1">Total records in selection: <strong>${d.degree}</strong></p>`;
+                infoBox.innerHTML = `
+                    <div class="font-bold text-slate-800 ${d.nodeType === 'microbe' ? 'italic' : ''}">${escapeHtml(d.label)}</div>
+                    <div class="text-[11px] uppercase tracking-wider text-slate-400">${d.nodeType === 'food' ? 'Food / Diet' : 'Microbe'}</div>
+                    ${extraBtn}
+                `;
+                infoBox.classList.remove('hidden');
+            });
+
+            cyInstance.on('tap', 'edge', (evt) => {
+                const d = evt.target.data();
+                const src = d.source.replace(/^food::/, '');
+                const tgt = d.target.replace(/^microbe::/, '');
+                infoBox.innerHTML = `
+                    <div class="font-bold text-slate-800">${escapeHtml(src)} &rarr; <span class="italic">${escapeHtml(tgt)}</span></div>
+                    <div class="mt-1 space-y-0.5 text-slate-600">
+                        <div>Dominant: <strong class="uppercase">${escapeHtml(d.dominant)}</strong></div>
+                        <div>Selection counts: <span class="text-emerald-700 font-bold">&uarr;${d.inc}</span> / <span class="text-red-700 font-bold">&darr;${d.dec}</span></div>
+                        <div>Global Consensus |Score|: <strong class="text-scientific-blue">${d.score.toFixed(2)}</strong></div>
+                    </div>
+                `;
+                infoBox.classList.remove('hidden');
+            });
+
+            cyInstance.on('tap', (evt) => {
+                if (evt.target === cyInstance) infoBox.classList.add('hidden');
+            });
+        }
+
+        function applyCytoscapeLayout() {
+            if (!cyInstance) return;
+            const layoutName = document.getElementById('cy-layout-select').value;
+            cyInstance.layout({ name: layoutName, animate: true, animationDuration: 350, padding: 30 }).run();
+        }
+
+        function downloadCytoscapePNG() {
+            if (!cyInstance) return;
+            const png64 = cyInstance.png({ output: 'base64uri', bg: '#ffffff', full: true, scale: 3 });
+            const a = document.createElement('a');
+            const timestamp = new Date().toISOString().slice(0, 10);
+            a.href = png64;
+            a.download = `foodmicrobes_network_${currentGraphContext.type}_${timestamp}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        }
+
+        // --- EXPORTACIÓN PYTHON MATPLOTLIB 300 DPI (CARGA BAJO DEMANDA) ---
+        function loadScriptOnce(src) {
+            return new Promise((resolve, reject) => {
+                if (document.querySelector(`script[src="${src}"]`)) return resolve();
+                const s = document.createElement('script');
+                s.src = src;
+                s.onload = resolve;
+                s.onerror = () => reject(new Error(`Failed to load ${src}`));
+                document.head.appendChild(s);
+            });
+        }
+
+        async function ensurePyodideLoaded() {
+            if (pyodideReady) return pyodide;
+            const statusText = document.getElementById('graph-loading-text');
+
+            statusText.textContent = "Step 1/3: Downloading Pyodide WebAssembly runtime...";
+            await loadScriptOnce("https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.js");
+
+            statusText.textContent = "Step 2/3: Initializing Python & loading pandas, networkx, matplotlib...";
+            pyodide = await loadPyodide();
+            await pyodide.loadPackage(["pandas", "networkx", "matplotlib"]);
+
+            statusText.textContent = "Step 3/3: Compiling network script...";
+            await pyodide.runPythonAsync(`
+import io, base64
+import matplotlib
+matplotlib.use('Agg')
+from matplotlib.lines import Line2D
+import matplotlib.pyplot as plt
+import networkx as nx
+import pandas as pd
+
+def generar_red_base64(tsv_content):
+    df = pd.read_csv(io.StringIO(tsv_content), sep="\\t")
+    df.columns = [c.strip().lower() for c in df.columns]
+    df["food"] = df["food"].astype(str).str.strip()
+    df["microbe"] = df["bacteria"].astype(str).str.strip()
+    df["relation"] = df["effect"].astype(str).str.strip().str.lower()
+
+    food_counts = df["food"].value_counts().to_dict()
+    interaction_counts = (
+        df.groupby(["food", "microbe", "relation"]).size().unstack(fill_value=0).reset_index()
+    )
+    if "increase" not in interaction_counts.columns: interaction_counts["increase"] = 0
+    if "decrease" not in interaction_counts.columns: interaction_counts["decrease"] = 0
+
+    G = nx.DiGraph()
+    food_nodes = [("food", f) for f in df["food"].unique()]
+    microbe_nodes = [("microbe", m) for m in df["microbe"].unique()]
+    labels = {("food", f): f for f in df["food"].unique()}
+    labels.update({("microbe", m): m for m in df["microbe"].unique()})
+
+    G.add_nodes_from(food_nodes, node_type="food")
+    G.add_nodes_from(microbe_nodes, node_type="microbe")
+
+    for _, row in interaction_counts.iterrows():
+        u = ("food", row["food"])
+        v = ("microbe", row["microbe"])
+        inc, dec = row["increase"], row["decrease"]
+        dominant = "increase" if inc > dec else ("decrease" if dec > inc else "tie")
+        G.add_edge(u, v, dominant=dominant, total_weight=inc + dec)
+
+    pos = nx.spring_layout(G, k=1.4, seed=42)
+    plt.figure(figsize=(14, 9))
+    food_sizes = [800 + (food_counts[n[1]] * 250) for n in food_nodes]
+
+    nx.draw_networkx_nodes(G, pos, nodelist=food_nodes, node_color="#82c91e", node_shape="s", node_size=food_sizes)
+    nx.draw_networkx_nodes(G, pos, nodelist=microbe_nodes, node_color="#fd7e14", node_shape="o", node_size=1600)
+
+    for dom, color, style in [("increase", "#2b8a3e", "solid"), ("decrease", "#c92a2a", "dashed"), ("tie", "#868e96", "dotted")]:
+        elist = [(u, v) for u, v, d in G.edges(data=True) if d["dominant"] == dom]
+        if elist:
+            widths = [1.2 + 0.6 * G[u][v]["total_weight"] for u, v in elist]
+            nx.draw_networkx_edges(G, pos, edgelist=elist, edge_color=color, width=widths, style=style, arrows=True, arrowsize=20, connectionstyle="arc3,rad=0.08")
+
+    nx.draw_networkx_labels(G, pos, labels=labels, font_size=9, font_weight="bold", font_color="#212529")
+
+    legend_elems = [
+        Line2D([0], [0], marker="s", color="w", markerfacecolor="#82c91e", markersize=11, label="Food (size ~ degree)"),
+        Line2D([0], [0], marker="o", color="w", markerfacecolor="#fd7e14", markersize=11, label="Microbe"),
+        Line2D([0], [0], color="#2b8a3e", lw=2.5, label="Majority Increase"),
+        Line2D([0], [0], color="#c92a2a", lw=2.5, linestyle="--", label="Majority Decrease"),
+        Line2D([0], [0], color="#868e96", lw=2.5, linestyle=":", label="Tie (Increase == Decrease)")
+    ]
+    plt.legend(handles=legend_elems, loc="upper left", bbox_to_anchor=(1.02, 1), borderaxespad=0.0, frameon=True, fontsize=10)
+    plt.axis("off")
+    plt.tight_layout()
+
+    buf = io.BytesIO()
+    plt.savefig(buf, format="png", dpi=300, bbox_inches="tight")
+    plt.close()
+    buf.seek(0)
+    return base64.b64encode(buf.read()).decode("utf-8")
+            `);
+
+            pyodideReady = true;
+            return pyodide;
+        }
+
+        async function renderPythonMatplotlibGraph() {
+            const activeData = currentGraphContext.data;
+            if (!activeData || activeData.length === 0) return;
+
+            document.getElementById('cy-controls-bar').classList.add('hidden');
+            document.getElementById('cy-wrapper').classList.add('hidden');
+            document.getElementById('btn-cy-png').classList.add('hidden');
+            document.getElementById('btn-py-render').classList.add('hidden');
+            document.getElementById('btn-back-interactive').classList.remove('hidden');
+
+            const loadingDiv = document.getElementById('graph-loading');
+            const outputImg = document.getElementById('graph-output-img');
+            const downloadBtn = document.getElementById('download-py-graph-btn');
+
+            loadingDiv.classList.remove('hidden');
+            outputImg.classList.add('hidden');
+            downloadBtn.classList.add('hidden');
+
+            try {
+                await ensurePyodideLoaded();
+                document.getElementById('graph-loading-text').textContent = "Rendering 300 DPI Matplotlib figure...";
+
+                const tsvRows = activeData.map(r => [r.food || "", r.bacteria || "", r.effect || "N/A"].join("\t"));
+                const tsvContent = ["food\tbacteria\teffect", ...tsvRows].join("\n");
+
+                pyodide.globals.set("tsv_input_data", tsvContent);
+                const base64Img = await pyodide.runPythonAsync(`generar_red_base64(tsv_input_data)`);
+
+                const dataUrl = `data:image/png;base64,${base64Img}`;
+                outputImg.src = dataUrl;
+                downloadBtn.href = dataUrl;
+                downloadBtn.download = `foodmicrobes_network_300dpi_${currentGraphContext.type}_${new Date().toISOString().slice(0, 10)}.png`;
+
+                loadingDiv.classList.add('hidden');
+                outputImg.classList.remove('hidden');
+                downloadBtn.classList.remove('hidden');
+            } catch (err) {
+                console.error("Python graph error:", err);
+                alert("Error generating Python graph: " + err.message);
+                switchToInteractiveGraph();
+            }
+        }
+
+        // ==================== ESTADÍSTICAS Y GRÁFICOS (CHART.JS) ====================
+        const STAT_QUERIES = {
+            foods: {
+                title: 'Total Registered Foods',
+                icon: 'fa-apple-whole',
+                isItalic: false,
+                query: 'SELECT * FROM foods ORDER BY name ASC'
+            },
+            bacteria: {
+                title: 'Total Registered Bacteria',
+                icon: 'fa-bacterium',
+                isItalic: true,
+                query: 'SELECT * FROM bacteria ORDER BY name ASC'
+            },
+            health_groups: {
+                title: 'Total Registered Health Groups/ Populations',
+                icon: 'fa-heartbeat',
+                isItalic: false,
+                query: 'SELECT * FROM health_groups ORDER BY name ASC'
+            },
+            papers: {
+                title: 'Total Indexed Papers',
+                icon: 'fa-file-alt',
+                isItalic: false,
+                query: 'SELECT * FROM papers ORDER BY archivo_origen ASC'
+            },
+            relationships: {
+                title: 'Total Registered Relationships',
+                icon: 'fa-project-diagram',
+                isItalic: false,
+                query: `SELECT f.name || ' → ' || b.name || ' (' || COALESCE(fbe.effect, 'N/A') || ')' AS summary,
+                        f.name AS food, COALESCE(f.category, 'Unclassified') AS category, b.name AS bacteria,
+                        fbe.effect, fbe.magnitude, fbe.context, fbe.study_type, fbe.sequencing,
+                        COALESCE(hg.name, 'General/Unspecified') AS health_group, p.archivo_origen AS paper
+                        FROM food_bacteria_effects fbe
+                        JOIN foods f ON fbe.food_id = f.id
+                        JOIN bacteria b ON fbe.bacteria_id = b.id
+                        JOIN papers p ON fbe.paper_id = p.id
+                        LEFT JOIN health_groups hg ON fbe.health_group_id = hg.id
+                        ORDER BY f.name ASC, b.name ASC`
+            }
+        };
+
+        let statDetailState = {
+            categoryKey: '',
+            columns: [],
+            allRows: [],
+            filteredRows: [],
+            displayColIdx: 0,
+            renderedCount: 0,
+            iconClass: '',
+            isItalic: false
+        };
+
+        function loadStatistics() {
+            if (!db) return;
+            try {
+                const countOf = (tbl) => db.exec(`SELECT COUNT(*) FROM ${tbl}`)[0].values[0][0];
+                document.getElementById('stat-foods').textContent = countOf('foods').toLocaleString();
+                document.getElementById('stat-bacteria').textContent = countOf('bacteria').toLocaleString();
+                document.getElementById('stat-health').textContent = countOf('health_groups').toLocaleString();
+                document.getElementById('stat-papers').textContent = countOf('papers').toLocaleString();
+                document.getElementById('stat-relationships').textContent = countOf('food_bacteria_effects').toLocaleString();
+
+                renderStatisticsCharts();
+            } catch (error) {
+                console.error("SQL Error computing statistics:", error);
+            }
+        }
+
+        function renderStatisticsCharts() {
+            if (!db || typeof Chart === 'undefined') return;
+            Object.values(statsCharts).forEach(ch => ch && ch.destroy());
+            statsCharts = {};
+
+            // 1. Foods by Category
+            const catRes = db.exec(`SELECT COALESCE(category, 'Unclassified') AS cat, COUNT(*) AS c FROM foods GROUP BY cat ORDER BY c DESC`);
+            if (catRes.length > 0) {
+                const labels = catRes[0].values.map(r => r[0]);
+                const values = catRes[0].values.map(r => r[1]);
+                statsCharts.cat = new Chart(document.getElementById('chart-categories'), {
+                    type: 'doughnut',
+                    data: {
+                        labels,
+                        datasets: [{ data: values, backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#84cc16', '#a855f7', '#94a3b8'] }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+                    }
+                });
+            }
+
+            // 2. Interactions by Study Type
+            const stRes = db.exec(`SELECT COALESCE(study_type, 'Unspecified') AS st, COUNT(*) AS c FROM food_bacteria_effects GROUP BY st ORDER BY c DESC LIMIT 8`);
+            if (stRes.length > 0) {
+                statsCharts.study = new Chart(document.getElementById('chart-study-types'), {
+                    type: 'bar',
+                    data: {
+                        labels: stRes[0].values.map(r => r[0].replace(/_/g, ' ')),
+                        datasets: [{ label: 'Interactions', data: stRes[0].values.map(r => r[1]), backgroundColor: '#10b981', borderRadius: 4 }]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: { x: { beginAtZero: true }, y: { ticks: { font: { size: 10 } } } }
+                    }
+                });
+            }
+
+            // 3. Papers by Year
+            const yrRes = db.exec(`SELECT COALESCE(fecha_publicacion, fecha_epub, '') FROM papers`);
+            if (yrRes.length > 0) {
+                const yearCounts = new Map();
+                yrRes[0].values.forEach(r => {
+                    const m = String(r[0] || '').match(/\b(19|20)\d{2}\b/);
+                    if (m) {
+                        const y = m[0];
+                        yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
+                    }
+                });
+                const sortedYears = Array.from(yearCounts.keys()).sort();
+                statsCharts.year = new Chart(document.getElementById('chart-papers-year'), {
+                    type: 'bar',
+                    data: {
+                        labels: sortedYears,
+                        datasets: [{ label: 'Papers', data: sortedYears.map(y => yearCounts.get(y)), backgroundColor: '#f59e0b', borderRadius: 4 }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: { y: { beginAtZero: true } }
+                    }
+                });
+            }
+        }
+
+        function showStatDetails(categoryKey) {
+            if (!db || !STAT_QUERIES[categoryKey]) return;
+            const meta = STAT_QUERIES[categoryKey];
+            const menuContainer = document.getElementById('stat-detail-menu');
+            document.getElementById('stat-detail-search-input').value = '';
+
+            try {
+                const res = db.exec(meta.query);
+                const columns = res.length > 0 ? res[0].columns : [];
+                const rows = res.length > 0 ? res[0].values : [];
+
+                let displayColIdx = columns.findIndex(c => ['name', 'archivo_origen', 'summary'].includes(c.toLowerCase()));
+                if (displayColIdx === -1) displayColIdx = 0;
+
+                statDetailState = {
+                    categoryKey,
+                    columns,
+                    allRows: rows,
+                    filteredRows: rows,
+                    displayColIdx,
+                    renderedCount: 0,
+                    iconClass: meta.icon,
+                    isItalic: meta.isItalic
+                };
+
+                document.getElementById('stat-detail-icon').className = `fas ${meta.icon} text-scientific-light`;
+                document.getElementById('stat-detail-title').textContent = meta.title;
+                document.getElementById('stat-detail-list-container').innerHTML = '';
+
+                renderStatDetailChunk(true);
+                menuContainer.classList.remove('hidden');
+                menuContainer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            } catch (err) {
+                console.error("SQL Error retrieving card details:", err);
+                alert("Error loading fields.");
+            }
+        }
+
+        function onStatDetailSearch() {
+            const q = document.getElementById('stat-detail-search-input').value.trim().toLowerCase();
+            const idx = statDetailState.displayColIdx;
+            statDetailState.filteredRows = q
+                ? statDetailState.allRows.filter(r => String(r[idx] ?? '').toLowerCase().includes(q))
+                : statDetailState.allRows;
+            renderStatDetailChunk(true);
+        }
+
+        function renderStatDetailChunk(reset = false) {
+            const container = document.getElementById('stat-detail-list-container');
+            const badge = document.getElementById('stat-detail-count-badge');
+            const loadMoreWrap = document.getElementById('stat-detail-load-more-wrap');
+
+            if (reset) {
+                container.innerHTML = '';
+                statDetailState.renderedCount = 0;
+            }
+
+            const total = statDetailState.filteredRows.length;
+            badge.textContent = total.toLocaleString();
+
+            if (total === 0) {
+                container.innerHTML = `<p class="italic text-slate-400 p-2 col-span-4">No elements found in this category.</p>`;
+                loadMoreWrap.classList.add('hidden');
+                return;
+            }
+
+            const CHUNK = 200;
+            const slice = statDetailState.filteredRows.slice(statDetailState.renderedCount, statDetailState.renderedCount + CHUNK);
+            const idx = statDetailState.displayColIdx;
+            const italicStyle = statDetailState.isItalic ? 'italic' : '';
+
+            const html = slice.map(val => {
+                const itemText = (val[idx] !== null && val[idx] !== undefined) ? String(val[idx]) : 'Unspecified';
+                let actionAttr = '';
+                let extraCls = '';
+                if (statDetailState.categoryKey === 'bacteria') {
+                    actionAttr = `data-action="show-bacteria" data-value="${escapeAttr(itemText)}"`;
+                    extraCls = 'cursor-pointer text-scientific-blue hover:text-scientific-light hover:underline';
+                } else if (statDetailState.categoryKey === 'papers') {
+                    actionAttr = `data-action="show-paper" data-value="${escapeAttr(itemText)}"`;
+                    extraCls = 'cursor-pointer text-scientific-blue hover:text-scientific-light hover:underline';
+                }
+                return `
+                    <div class="flex items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-100 rounded-lg hover:bg-slate-100 transition ${actionAttr ? 'cursor-pointer' : ''}" ${actionAttr}>
+                        <i class="fas ${statDetailState.iconClass} text-xs text-slate-400 shrink-0"></i>
+                        <span class="font-medium text-slate-700 truncate ${italicStyle} ${extraCls}" title="${escapeAttr(itemText)}">${escapeHtml(itemText)}</span>
+                    </div>
+                `;
+            }).join('');
+
+            container.insertAdjacentHTML('beforeend', html);
+            statDetailState.renderedCount += slice.length;
+            loadMoreWrap.classList.toggle('hidden', statDetailState.renderedCount >= total);
+        }
+
+        function loadMoreStatDetails() {
+            renderStatDetailChunk(false);
+        }
+
+        function exportCurrentStatDetailTSV() {
+            if (!statDetailState.filteredRows.length) {
+                alert("No matching items found for the current search filter.");
+                return;
+            }
+            let cols = statDetailState.columns;
+            let startIdx = 0;
+            if (statDetailState.categoryKey === 'relationships' && cols[0] === 'summary') {
+                cols = cols.slice(1);
+                startIdx = 1;
+            }
+            downloadTSVFromColumnsAndRows(cols, statDetailState.filteredRows.map(r => r.slice(startIdx)), `foodmicrobes_list_${statDetailState.categoryKey}`);
+        }
+
+        function directExportStatCategory(categoryKey) {
+            if (!db || !STAT_QUERIES[categoryKey]) return;
+            try {
+                const res = db.exec(STAT_QUERIES[categoryKey].query);
+                if (!res.length || !res[0].values.length) {
+                    alert("No records found to export for " + categoryKey);
+                    return;
+                }
+                let cols = res[0].columns;
+                let rows = res[0].values;
+                if (categoryKey === 'relationships' && cols[0] === 'summary') {
+                    cols = cols.slice(1);
+                    rows = rows.map(r => r.slice(1));
+                }
+                downloadTSVFromColumnsAndRows(cols, rows, `foodmicrobes_full_${categoryKey}`);
+            } catch (err) {
+                console.error("Error exporting category directly:", err);
+                alert("Error exporting list: " + err.message);
+            }
+        }
+
+        // ==================== ARRANQUE ====================
+        buildSearchSectionsHTML();
+        initAutoLoadDB();
+    </script>
+</body>
+</html>

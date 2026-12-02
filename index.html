@@ -468,12 +468,19 @@
         // ==================== CONFIGURACIÓN UNIFICADA DE SECCIONES ====================
         const CATEGORIES_LIST = [
             { value: 'ALL', label: 'All Categories' },
-            { value: 'Foods', label: 'Foods' },
+            { value: 'Foods', label: 'Food Items' },
             { value: 'Nutrients and metabolites', label: 'Nutrients and metabolites' },
             { value: 'Diets', label: 'Diets' },
             { value: 'Plants and subproducts', label: 'Plants and subproducts' },
-            { value: 'Probiotics and fermented products', label: 'Probiotics & Fermented' }
+            { value: 'Probiotics and fermented products', label: 'Probiotics & Fermented Products' }
         ];
+
+        function formatCategoryName(cat) {
+            if (!cat) return 'Unclassified';
+            if (cat === 'Foods') return 'Food Items';
+            if (cat === 'Probiotics and fermented products') return 'Probiotics & Fermented Products';
+            return cat;
+        }
 
         const SECTIONS_CONFIG = {
             food: {
@@ -1396,11 +1403,11 @@
                 return '<span class="bg-slate-100 text-slate-600 px-2 py-0.5 rounded text-xs">Unclassified</span>';
             }
             const styles = {
-                'Foods': ['bg-emerald-100 text-emerald-800', 'Foods'],
+                'Foods': ['bg-emerald-100 text-emerald-800', 'Food Items'],
                 'Nutrients and metabolites': ['bg-cyan-100 text-cyan-800', 'Nutrients & Met.'],
                 'Diets': ['bg-amber-100 text-amber-800', 'Diets'],
                 'Plants and subproducts': ['bg-lime-100 text-lime-800', 'Plants'],
-                'Probiotics and fermented products': ['bg-purple-100 text-purple-800', 'Probiotics']
+                'Probiotics and fermented products': ['bg-purple-100 text-purple-800', 'Probiotics & Fermented Products']
             };
             const hit = styles[cat];
             if (hit) return `<span class="${hit[0]} px-2 py-0.5 rounded text-xs font-semibold whitespace-nowrap">${hit[1]}</span>`;
@@ -1533,7 +1540,7 @@
                 headers = ["food", "category", "bacteria", "effect", "score", "n_increase", "n_decrease", "magnitude", "context", "study_type", "sequencing", "health_group", "paper"];
                 mapRow = r => {
                     const info = getPairInfo(r.food, r.bacteria);
-                    return [r.food, r.category || "Unclassified", r.bacteria, r.effect || "N/A", r.score, info.nInc, info.nDec, r.magnitude || "", r.context || "", r.study_type || "N/A", r.sequencing || "N/A", r.health_group, r.archivo_origen];
+                    return [r.food, formatCategoryName(r.category), r.bacteria, r.effect || "N/A", r.score, info.nInc, info.nDec, r.magnitude || "", r.context || "", r.study_type || "N/A", r.sequencing || "N/A", r.health_group, r.archivo_origen];
                 };
             }
 
@@ -2062,7 +2069,13 @@ def generar_red_base64(tsv_content):
                 title: 'Total Registered Foods',
                 icon: 'fa-apple-whole',
                 isItalic: false,
-                query: 'SELECT * FROM foods ORDER BY name ASC'
+                query: `SELECT id, name,
+                        CASE
+                            WHEN category = 'Foods' THEN 'Food Items'
+                            WHEN category = 'Probiotics and fermented products' THEN 'Probiotics & Fermented Products'
+                            ELSE category
+                        END AS category
+                        FROM foods ORDER BY name ASC`
             },
             bacteria: {
                 title: 'Total Registered Bacteria',
@@ -2087,7 +2100,13 @@ def generar_red_base64(tsv_content):
                 icon: 'fa-project-diagram',
                 isItalic: false,
                 query: `SELECT f.name || ' → ' || b.name || ' (' || COALESCE(fbe.effect, 'N/A') || ')' AS summary,
-                        f.name AS food, COALESCE(f.category, 'Unclassified') AS category, b.name AS bacteria,
+                        f.name AS food,
+                        CASE
+                            WHEN f.category = 'Foods' THEN 'Food Items'
+                            WHEN f.category = 'Probiotics and fermented products' THEN 'Probiotics & Fermented Products'
+                            ELSE COALESCE(f.category, 'Unclassified')
+                        END AS category,
+                        b.name AS bacteria,
                         fbe.effect, fbe.magnitude, fbe.context, fbe.study_type, fbe.sequencing,
                         COALESCE(hg.name, 'General/Unspecified') AS health_group, p.archivo_origen AS paper
                         FROM food_bacteria_effects fbe
@@ -2134,7 +2153,7 @@ def generar_red_base64(tsv_content):
             // 1. Foods by Category
             const catRes = db.exec(`SELECT COALESCE(category, 'Unclassified') AS cat, COUNT(*) AS c FROM foods GROUP BY cat ORDER BY c DESC`);
             if (catRes.length > 0) {
-                const labels = catRes[0].values.map(r => r[0]);
+                const labels = catRes[0].values.map(r => formatCategoryName(r[0]));
                 const values = catRes[0].values.map(r => r[1]);
                 statsCharts.cat = new Chart(document.getElementById('chart-categories'), {
                     type: 'doughnut',
